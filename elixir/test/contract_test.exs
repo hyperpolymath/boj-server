@@ -56,8 +56,8 @@ defmodule BojRest.ContractTest do
     end
 
     test "Catalog.get/1 and Router GET /cartridge/:name return the same name" do
-      {:ok, cart} = BojRest.Catalog.get("boj-health")
-      conn = conn(:get, "/cartridge/boj-health") |> BojRest.Router.call(@opts)
+      {:ok, cart} = BojRest.Catalog.get("boj-health-mcp")
+      conn = conn(:get, "/cartridge/boj-health-mcp") |> BojRest.Router.call(@opts)
       body = Jason.decode!(conn.resp_body)
       assert body["name"] == cart["name"]
     end
@@ -127,7 +127,7 @@ defmodule BojRest.ContractTest do
 
   describe "Router ↔ Invoker dispatch" do
     test "missing tool field always returns 400 regardless of cartridge type" do
-      ["boj-health", "model-router-mcp"]
+      ["boj-health-mcp", "model-router-mcp"]
       |> Enum.each(fn name ->
         conn =
           conn(:post, "/cartridge/#{name}/invoke", Jason.encode!(%{}))

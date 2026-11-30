@@ -3,7 +3,8 @@
 defmodule BojRest.JsWorkerPoolTest do
   use ExUnit.Case, async: false
 
-  @model_router_mod Path.expand("../../cartridges/model-router-mcp/mod.js", __DIR__)
+  @cartridges_root System.get_env("BOJ_CARTRIDGES_PATH") || Path.expand("../../cartridges", __DIR__)
+  @model_router_mod Path.join([@cartridges_root, "model-router-mcp", "mod.js"])
 
   # ── pool_size/0 ────────────────────────────────────────────────────────────
 
@@ -63,54 +64,32 @@ defmodule BojRest.JsWorkerPoolTest do
 
   @tag :e2e
   test "invoke/4 succeeds via pool worker for classify_task" do
-    case BojRest.JsInvoker.deno_path() do
-      nil ->
-        :ok
+    assert is_binary(BojRest.JsInvoker.deno_path()), "Deno is required for pool integration tests"
+    assert is_pid(Process.whereis(BojRest.JsWorkerPool))
+    assert Supervisor.count_children(BojRest.JsWorkerPool).active > 0
 
-      _deno ->
-        case Process.whereis(BojRest.JsWorkerPool) do
-          nil ->
-            :ok
-
-          _pid ->
-            result = BojRest.JsWorkerPool.invoke(
-              @model_router_mod,
-              "classify_task",
-              %{"task" => "write a unit test"}
-            )
-            assert {:ok, data} = result
-            assert is_map(data)
-        end
-    end
+    result = BojRest.JsWorkerPool.invoke(
+      @model_router_mod,
+      "classify_task",
+      %{"task" => "write a unit test"}
+    )
+    assert {:ok, %{"complexity" => "simple", "model" => "sonnet"}} = result
   end
 
   @tag :e2e
   test "repeated invocations of same mod go to same worker" do
-    case BojRest.JsInvoker.deno_path() do
-      nil ->
-        :ok
+    assert is_binary(BojRest.JsInvoker.deno_path()), "Deno is required for pool integration tests"
+    assert is_pid(Process.whereis(BojRest.JsWorkerPool))
+    assert Supervisor.count_children(BojRest.JsWorkerPool).active > 0
 
-      _deno ->
-        case Process.whereis(BojRest.JsWorkerPool) do
-          nil ->
-            :ok
-
-          _pid ->
-            # Issue 3 calls — all should succeed (worker caches the module)
-            results =
-              for _ <- 1..3 do
-                BojRest.JsWorkerPool.invoke(
-                  @model_router_mod,
-                  "classify_task",
-                  %{"task" => "fix a bug"}
-                )
-              end
-
-            assert Enum.all?(results, fn
-              {:ok, _} -> true
-              _ -> false
-            end)
-        end
+    # Issue 3 calls — all should succeed (worker caches the module).
+    for _ <- 1..3 do
+      assert {:ok, %{"complexity" => "simple", "model" => "sonnet"}} =
+               BojRest.JsWorkerPool.invoke(
+                 @model_router_mod,
+                 "classify_task",
+                 %{"task" => "fix a bug"}
+               )
     end
   end
 end

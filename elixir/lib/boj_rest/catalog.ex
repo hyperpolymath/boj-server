@@ -18,7 +18,8 @@ defmodule BojRest.Catalog do
   Validation uses the bundled schema mirror at `schemas/cartridge-v1.json`,
   SHA-pinned in `schemas/PINNED-SHA` against the canonical copy at
   `hyperpolymath/standards/cartridges/cartridge-v1.json`. The mirror has
-  been kept byte-identical with canonical commit `7c2b815` as of 2026-06-01.
+  been verified byte-identical with canonical commit
+  `f5f0506a6ec88e574753eee701a268e0d4b3a7f2`, matching the cartridge registry's pin.
 
   ## Configuration
 

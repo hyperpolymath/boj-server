@@ -28,7 +28,7 @@ defmodule BojRest.PhaseCSeamTest do
   @opts BojRest.Router.init([])
 
   @keyed_cart "airtable-mcp"
-  @public_cart "boj-health"
+  @public_cart "boj-health-mcp"
 
   # ── §3 invariant 3 (positive control) — loopback HONOURS X-Trust-Level ────
 

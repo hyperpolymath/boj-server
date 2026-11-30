@@ -4,22 +4,33 @@ The file `+cartridge-v1.json+` in this directory is a *vendored mirror*
 of the canonical schema living at:
 
 * *Canonical home:*
-https://github.com/hyperpolymath/standards/blob/main/cartridges/cartridge-v1.json[`+hyperpolymath/standards+`]
+https://github.com/hyperpolymath/standards/blob/main/1-formats/sub-specs/cartridges/cartridge-v1.json[`+hyperpolymath/standards+`]
 (filed as PR https://github.com/hyperpolymath/standards/pull/200[#200]
 on 2026-05-26).
 * *Canonical URL:*
 `+https://hyperpolymath.dev/standards/cartridges/cartridge-v1.json+`
 
-When the standards PR merges, this file should be SHA-pinned to the
-merged content. Pinning ceremony:
+The mirror is pinned to standards commit
+`f5f0506a6ec88e574753eee701a268e0d4b3a7f2` (PR #373), matching
+the revision used by `boj-server-cartridges`. The canonical file at that
+revision is `cartridges/cartridge-v1.json`; the current standards tree
+has since moved it to `1-formats/sub-specs/cartridges/cartridge-v1.json`.
+The pin records the historical path so verification stays reproducible.
+
+The 2026-11-25 pin refresh verified the canonical Git blob byte-for-byte.
+It reconciles the licence-description punctuation change already applied
+to this mirror by commit `40f145a4`; validation rules are unchanged.
+
+Pin refresh process:
 
 [arabic]
-. After standards#200 merges, capture the commit SHA in
+. Capture the selected canonical commit SHA in
 `+hyperpolymath/standards+`.
-. Capture the SHA-256 of `+cartridges/cartridge-v1.json+` at that
-commit.
-. Update link:PINNED-SHA[`+PINNED-SHA+`] in this directory with both
-values (commit SHA + file SHA-256).
+. Capture the file path, Git blob ID, byte count and SHA-256 at that
+commit, and compare the canonical bytes with the proposed mirror.
+. Update link:PINNED-SHA[`+PINNED-SHA+`] in this directory with the verified
+values. Preserve the checksum test; do not derive a new pin from an
+unverified local copy.
 
 === Why mirror
 
@@ -42,5 +53,5 @@ period.
 See also: - standards
 https://github.com/hyperpolymath/standards/blob/main/docs/decisions/ADR-002-cartridge-format-canonical-home.adoc[ADR-002
 — cartridge format canonical home] - boj-server-cartridges
-https://github.com/hyperpolymath/boj-server-cartridges/blob/main/schemas/SCHEMA-MIRROR.md[`+schemas/SCHEMA-MIRROR.md+`]
+https://github.com/hyperpolymath/boj-server-cartridges/blob/main/schemas/SCHEMA-MIRROR.adoc[`+schemas/SCHEMA-MIRROR.adoc+`]
 (same content, different repo — keep both in sync)
