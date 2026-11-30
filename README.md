@@ -13,7 +13,7 @@
 | **Security & Health** | [![OpenSSF Best Practices](https://img.shields.io/badge/OpenSSF-Best_Practices-green?logo=opensourcesecurity)](https://www.bestpractices.dev/en/projects/new?repo_url=https://github.com/hyperpolymath/boj-server) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hyperpolymath/boj-server/badge)](https://scorecard.dev/viewer/?uri=github.com/hyperpolymath/boj-server) [![Quality Gate](https://img.shields.io/sonar/quality_gate/hyperpolymath_boj-server?server=https%3A%2F%2Fsonarcloud.io&logo=sonarcloud)](https://sonarcloud.io/summary/new_code?id=hyperpolymath_boj-server) |
 | **Compliance** | [![License: MPL-2.0](https://img.shields.io/badge/License-MPL_2.0-blue.svg)](LICENSE) [![REUSE Compliance](https://api.reuse.software/badge/github.com/hyperpolymath/boj-server)](https://api.reuse.software/info/github.com/hyperpolymath/boj-server) [![Green Web Hosted](https://img.shields.io/greenweb/boj-server.net?logo=thegreenwebfoundation)](https://www.thegreenwebfoundation.org/green-web-check/?url=boj-server.net) |
 
-> **What it is, honestly:** BoJ exposes **68 MCP tools** today (45 `boj_*` + 23 `coord_*`) over stdio with **zero runtime dependencies**. It *catalogues* 125 domain cartridges, but most of those are an inspectable catalogue, not live services — a cartridge only performs real actions when its backend process is running and you supply the right credentials. The bridge is fully inspectable offline; side-effectful tools return a structured `{error, hint}` until their backend is up. See [Cartridges](#cartridges) for the full story.
+> **What it is, honestly:** BoJ exposes **68 MCP tools** today (45 `boj_*` + 23 `coord_*`) over stdio with **zero runtime dependencies**. It *catalogues* 141 installable cartridges at the registry revision used below, but most of those are an inspectable catalogue, not live services — a cartridge only performs real actions when its backend process is running and you supply the right credentials. The bridge is fully inspectable offline; side-effectful tools return a structured `{error, hint}` until their backend is up. See [Cartridges](#cartridges) for the full story.
 
 # Contents
 
@@ -47,7 +47,7 @@
 
 - **68 MCP tools** — 45 `boj_*` (5 core discovery/dispatch + explicit high-frequency tools) and 23 `coord_*` multi-agent coordination tools.
 
-- **125-cartridge catalogue** — a single `boj_cartridge_invoke` reaches any catalogued cartridge; explicit `boj_<domain>_<verb>` tools exist for the highest-frequency operations.
+- **Registry catalogue** — a single `boj_cartridge_invoke` reaches any catalogued cartridge; explicit `boj_<domain>_<verb>` tools exist for the highest-frequency operations.
 
 - **Multi-instance AI coordination** — `local-coord-mcp` lets several Claude / Gemini / Codex sessions on one machine discover each other, claim tasks without collision, and run under a master/journeyman/apprentice supervision model.
 
@@ -185,24 +185,30 @@ Task-claim collision-freedom is a **task-level** guarantee, not a git-level lock
 The remote E2E suite builds the public registry’s `kategoria-mcp` Zig library
 at revision `a9090d513fcb79894f9cc4e001c48fe150c0280e`. It loads that
 library through the loopback REST host and sends two calls through the stdio
-MCP bridge. To repeat the calls against a running host with this cartridge
-installed, run `BOJ_URL=http://127.0.0.1:7700 bash tests/kategoria_mcp.sh`.
+MCP bridge.
 The client uses Bash, Deno, curl, jq and GNU timeout. It checks the returned input, level and
 category for both `dependent types` and `integer`. This operation classifies
 teaching examples by keyword. The full registry inventory is available in
 [the public catalogue](https://github.com/hyperpolymath/boj-server-cartridges/blob/main/site/catalog.json).
 
-To install the same library from the BoJ checkout on x86-64 Linux with Zig 0.16.0 and Bun 1.3.14, use a fresh cache and start the backend with this environment.
+From the BoJ checkout on x86-64 Linux, use Zig 0.16.0, Bun 1.3.14, Elixir 1.18 and OTP 27. In the first terminal, install the registry in a fresh cache, build the native host and cartridge, then start the loopback server.
 
 ``` bash
 export BOJ_CARTRIDGES_PATH="$(mktemp -d)/cartridges"
 BOJ_CARTRIDGES_REF=a9090d513fcb79894f9cc4e001c48fe150c0280e bash scripts/fetch-cartridges.sh "$BOJ_CARTRIDGES_PATH"
 (cd "$BOJ_CARTRIDGES_PATH/kategoria-mcp/ffi" && zig build)
+(cd ffi/zig && zig build invoke)
+export BOJ_INVOKE_CLI="$PWD/ffi/zig/zig-out/bin/boj-invoke"
+export BOJ_CARTRIDGES_ROOT="$BOJ_CARTRIDGES_PATH" BOJ_DATA_DIR="$(dirname "$BOJ_CARTRIDGES_PATH")/data"
+export BOJ_PORT=7700 BOJ_BIND_IP=127.0.0.1
+(cd elixir && mix deps.get && mix run --no-halt)
 ```
+
+In a second terminal in the BoJ checkout, run `BOJ_URL=http://127.0.0.1:7700 bash tests/kategoria_mcp.sh` once the server is listening. Stop the host with Ctrl+C when finished.
 
 ## Catalogue and availability
 
-BoJ catalogues **125 cartridges** across trust tiers (Teranga / Shield / Ayo). Be clear about what that means:
+BoJ catalogues **141 installable cartridges at the pinned revision** across trust tiers (Teranga / Shield / Ayo). Be clear about what that means:
 
 - **Catalogued ≠ live.** `boj_menu` lists the full catalogue, but most cartridges report `available: false`. They are entries describing a capability — its API base URL, auth model (often brokered through `vault-mcp`), and any native FFI path — not a running service.
 
@@ -212,7 +218,7 @@ BoJ catalogues **125 cartridges** across trust tiers (Teranga / Shield / Ayo). B
 
 - **Without backend or credentials**, side-effectful tools return a structured `{error, hint}` telling you what’s missing — they never silently fail.
 
-> **Number transparency:** **125** is the single source of truth — it is the number of `cartridge.json` manifests in the canonical [boj-server-cartridges](https://github.com/hyperpolymath/boj-server-cartridges) registry (the bundled `cartridges/` tree was retired from this repo; populate a local cache with `scripts/fetch-cartridges.sh` + `BOJ_CARTRIDGES_PATH`) and what the live `boj_menu` reports. Every packaging file (`package.json`, `jsr.json`, `smithery.yaml`, `ai-plugin.json`, `openapi.yaml`, `CITATION.cff`) is reconciled to it. Of those 125, most are a catalogue entry rather than a live service — see the bullets above.
+> The pinned [registry revision](https://github.com/hyperpolymath/boj-server-cartridges/tree/a9090d513fcb79894f9cc4e001c48fe150c0280e) has 141 installable manifests and one authoring template. The live menu reads the installed cache. The offline menu is a bundled snapshot. A manifest describes a capability. A working operation requires an implementation and its prerequisites.
 
 Catalogued domains include: git forges & code hosting, cloud platforms (Cloudflare, Vercel, AWS, GCP, DigitalOcean, Hetzner, Fly, Linode, Railway, Render), databases (PostgreSQL, MongoDB, Redis, Neo4j, ClickHouse, DuckDB, Turso, Supabase, Neon, …), containers & Kubernetes, CI/CD & observability (Buildkite, CircleCI, Hypatia, Grafana, Prometheus, Sentry), messaging (Slack, Discord, Telegram, Matrix), productivity (Notion, Linear, Jira, Obsidian, Zotero), ML/AI & coordination, browser & web automation, code intelligence & research, developer tooling (LSP/DAP/BSP, language & package registries), security & secrets, IaC & proof systems, and hyperpolymath-native admin cartridges.
 

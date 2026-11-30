@@ -127,8 +127,25 @@ jobs:
           test "${#manifests[@]}" -eq 141
           test ! -e "$RUNNER_TEMP/boj-pilot/cartridges/gossamer-mcp"
           cp -R "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp" tests/fixtures/cartridges/
-          cd tests/fixtures/cartridges/kategoria-mcp/ffi
-          zig build
+          (cd "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp/ffi" && zig build)
+          cp -R "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp/ffi/zig-out" tests/fixtures/cartridges/kategoria-mcp/ffi/
+
+      - name: Call Kategoria on the full installed registry
+        env:
+          BOJ_PORT: '17700'
+          BOJ_BIND_IP: 127.0.0.1
+          BOJ_URL: http://127.0.0.1:17700
+        run: |
+          set -euo pipefail
+          export BOJ_CARTRIDGES_ROOT="$RUNNER_TEMP/boj-pilot/cartridges"
+          export BOJ_DATA_DIR="$RUNNER_TEMP/boj-pilot/data"
+          export BOJ_INVOKE_CLI="$PWD/ffi/zig/zig-out/bin/boj-invoke"
+          (cd elixir && exec mix run --no-halt) >"$RUNNER_TEMP/kategoria-host.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+          curl --fail --silent --show-error --retry-connrefused --retry 30 --retry-delay 1 \
+            "$BOJ_URL/health" | tee /dev/stderr | jq -e '.status == "ok" and .cartridges_loaded == 141'
+          bash tests/kategoria_mcp.sh
 
       - name: Exercise the production container's registry installation
         run: |

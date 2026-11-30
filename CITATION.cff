@@ -18,8 +18,8 @@ abstract: >-
   Bundle of Joy (BoJ) Server is a cartridge-based Model Context Protocol (MCP)
   gateway. Each cartridge — covering databases, container runtimes, git forges,
   Kubernetes, observability, secrets, IaC, cloud providers, and multi-instance
-  AI coordination — is a formally verified Idris2 ABI + Zig FFI + Deno/JS
-  adapter triple. The server exposes 125 cartridges through a unified stdio
+  AI coordination — follows an Idris2 ABI, Zig FFI and public
+  adapter architecture. The tested registry contains 141 installable cartridges. The server provides a stdio
   MCP surface plus a local REST API on port 7700. A local-coord-mcp cartridge
   provides loopback peer discovery, typed envelopes, claim/heartbeat/watchdog,
   and master/journeyman/apprentice supervision for multi-agent AI workflows.
