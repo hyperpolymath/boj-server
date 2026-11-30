@@ -111,20 +111,13 @@ jobs:
           (cd ffi/zig && zig build && zig build invoke)
           (cd tests/fixtures/cartridges/feedback-mcp/ffi && zig build)
 
-      - name: Check out the public type-theory cartridge
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: hyperpolymath/boj-server-cartridges
-          ref: a9090d513fcb79894f9cc4e001c48fe150c0280e
-          path: .registry-pilot
-          sparse-checkout: cartridges/domains/education/kategoria-mcp
-          persist-credentials: false
-
-      - name: Build the registry cartridge for the loopback host
+      - name: Install the pinned registry and build its public type-theory cartridge
+        env:
+          BOJ_CARTRIDGES_REF: a9090d513fcb79894f9cc4e001c48fe150c0280e
         run: |
           set -euo pipefail
-          test "$(git -C .registry-pilot rev-parse HEAD)" = a9090d513fcb79894f9cc4e001c48fe150c0280e
-          cp -R .registry-pilot/cartridges/domains/education/kategoria-mcp tests/fixtures/cartridges/
+          bash scripts/fetch-cartridges.sh "$RUNNER_TEMP/boj-pilot/cartridges"
+          cp -R "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp" tests/fixtures/cartridges/
           cd tests/fixtures/cartridges/kategoria-mcp/ffi
           zig build
 

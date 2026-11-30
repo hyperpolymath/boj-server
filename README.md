@@ -192,6 +192,14 @@ category for both `dependent types` and `integer`. This operation classifies
 teaching examples by keyword. The full registry inventory is available in
 [the public catalogue](https://github.com/hyperpolymath/boj-server-cartridges/blob/main/site/catalog.json).
 
+To install the same library from the BoJ checkout on x86-64 Linux with Zig 0.16.0, use a fresh cache and start the backend with this environment.
+
+``` bash
+export BOJ_CARTRIDGES_PATH="$(mktemp -d)/cartridges"
+BOJ_CARTRIDGES_REF=a9090d513fcb79894f9cc4e001c48fe150c0280e bash scripts/fetch-cartridges.sh "$BOJ_CARTRIDGES_PATH"
+(cd "$BOJ_CARTRIDGES_PATH/kategoria-mcp/ffi" && zig build)
+```
+
 ## Catalogue and availability
 
 BoJ catalogues **125 cartridges** across trust tiers (Teranga / Shield / Ayo). Be clear about what that means:

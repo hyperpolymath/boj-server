@@ -37,7 +37,18 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "Fetching cartridges from $REPO@$REF"
-git clone --depth 1 --branch "$REF" "$REPO" "$WORK/registry"
+if [[ $REF =~ ^[0-9a-fA-F]{40}$ ]]; then
+    git init -q "$WORK/registry"
+    git -C "$WORK/registry" remote add origin "$REPO"
+    git -C "$WORK/registry" fetch --depth 1 --no-tags origin "$REF"
+    git -C "$WORK/registry" checkout -q --detach FETCH_HEAD
+    [[ $(git -C "$WORK/registry" rev-parse HEAD) == "${REF,,}" ]] || {
+        echo "error: registry checkout does not match the requested commit" >&2
+        exit 1
+    }
+else
+    git clone --depth 1 --branch "$REF" "$REPO" "$WORK/registry"
+fi
 
 SRC="$WORK/registry/cartridges"
 if [ ! -d "$SRC" ]; then
