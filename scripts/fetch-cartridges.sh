@@ -57,20 +57,6 @@ if [[ ! -d $SRC || -L $SRC ]]; then
     exit 1
 fi
 
-# The host owns the validator, lockfile, helper and schema. They are copied
-# from boj-server-cartridges@a9090d513fcb79894f9cc4e001c48fe150c0280e.
-# Only the manifest tree is input from the selected registry. Keep both Bun's
-# working directory and its dependency resolution outside that checkout.
-command -v bun >/dev/null || { echo "error: the host registry validator requires Bun" >&2; exit 1; }
-mkdir "$WORK/validator"
-cp -R "$HOST_VALIDATOR"/{package.json,bun.lock,schemas,tools} "$WORK/validator/"
-echo "Strict-validating registry manifests with the host's pinned Bun validator..."
-(
-    cd "$WORK/validator"
-    bun install --frozen-lockfile --ignore-scripts
-    BOJ_VALIDATION_ROOT="$SRC" bun tools/validate-cartridges/main.js --strict
-)
-
 # Stage the flattened tree beside the target, then swap it in, so a concurrent
 # reader never observes a half-populated cache.
 STAGE="$(mktemp -d "${TARGET%/}.stage.XXXXXX" 2>/dev/null || mktemp -d)"
@@ -89,6 +75,21 @@ while IFS= read -r manifest; do
     cp -r "$cart_dir" "$STAGE/$name"
     count=$((count + 1))
 done < <(find "$SRC" -path "$SRC/templates" -prune -o -type f -name cartridge.json -print | sort)
+
+# The host owns the validator, lockfile, helper and schema. They are derived
+# from boj-server-cartridges@a9090d513fcb79894f9cc4e001c48fe150c0280e.
+# Only the manifest tree is input from the selected registry. Keep both Bun's
+# working directory and its dependency resolution outside that checkout.
+command -v bun >/dev/null || { echo "error: the host registry validator requires Bun" >&2; exit 1; }
+mkdir "$WORK/validator"
+cp -R "$HOST_VALIDATOR"/{package.json,bun.lock,schemas,tools} "$WORK/validator/"
+validation_root="$(cd -- "$STAGE" && pwd)"
+echo "Strict-validating registry manifests with the host's pinned Bun validator..."
+(
+    cd "$WORK/validator"
+    bun install --frozen-lockfile --ignore-scripts
+    BOJ_VALIDATION_ROOT="$validation_root" bun tools/validate-cartridges/main.js --strict
+)
 
 echo "Flattened $count cartridges"
 

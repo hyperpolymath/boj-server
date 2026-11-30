@@ -11,6 +11,8 @@ cache="$work/installed/cartridges"
 git init -q -b main "$registry"
 mkdir -p "$registry"/{cartridges/kategoria-mcp,tools/validate-cartridges,schemas}
 cp "$manifest" "$registry/cartridges/kategoria-mcp/cartridge.json"
+mkdir -p "$registry/cartridges/templates/example"
+printf '{}\n' > "$registry/cartridges/templates/example/cartridge.json"
 
 # These inert files are deliberately unreadable as JavaScript, Bun package
 # inputs or a schema. A valid data-only installation must still succeed.
@@ -29,6 +31,7 @@ install_fixture() {
 commit_fixture
 install_fixture
 cmp "$manifest" "$cache/kategoria-mcp/cartridge.json"
+test ! -e "$cache/example"
 cmp "$root/scripts/registry-validator/schemas/cartridge-v1.json" "$work/installed/schemas/cartridge-v1.json"
 
 printf '{}\n' > "$registry/cartridges/kategoria-mcp/cartridge.json"
