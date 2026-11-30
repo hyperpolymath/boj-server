@@ -5,7 +5,7 @@
 # https://smithery.ai
 
 name: boj-server
-description: "Bundle of Joy — cartridge-based MCP server with 125 formally verified domain cartridges (database, cloud, git, k8s, containers, observability, secrets, IaC, and more)"
+description: "Bundle of Joy — cartridge-based MCP server with 141 installable cartridge manifests at the tested registry revision (database, cloud, git, k8s, containers, observability, secrets, IaC, and more)"
 version: "0.4.7"
 author: "Jonathan D.A. Jewell"
 license: "MPL-2.0"

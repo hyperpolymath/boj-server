@@ -1,7 +1,7 @@
 {
   "name": "@hyperpolymath/boj-server",
   "version": "0.5.0",
-  "description": "Bundle of Joy — cartridge-based MCP server with 125 domain cartridges, formally verified (Idris2) coord core",
+  "description": "Bundle of Joy — cartridge-based MCP server with 141 installable cartridges at the tested registry revision, Idris2 ABI contracts",
   "license": "MPL-2.0",
   "exports": "./mcp-bridge/main.js",
   "publish": {
