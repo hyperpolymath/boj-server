@@ -46,7 +46,7 @@ jobs:
         run: |
           set -uo pipefail
           run=true
-          relevant='^(adapter/|ffi/|mcp-bridge/|tests/|src/|elixir/|scripts/fetch-cartridges\.sh$|container/Containerfile$|\.dockerignore$|\.github/workflows/e2e\.yml$)'
+          relevant='^(adapter/|ffi/|mcp-bridge/|tests/|src/|elixir/|scripts/registry-validator/|scripts/fetch-cartridges\.sh$|container/Containerfile$|\.dockerignore$|\.github/workflows/e2e\.yml$)'
           if [ "$EVENT" = pull_request ]; then
             git fetch --no-tags --depth=200 origin "$BASE" 2>/dev/null \
               && changed=$(git diff --name-only "origin/${BASE}...HEAD" 2>/dev/null) \
@@ -129,6 +129,9 @@ jobs:
           cp -R "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp" tests/fixtures/cartridges/
           (cd "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp/ffi" && zig build)
           cp -R "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp/ffi/zig-out" tests/fixtures/cartridges/kategoria-mcp/ffi/
+
+      - name: Validate a custom registry using only host-owned code and schema
+        run: bash tests/registry-installer.sh "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp/cartridge.json"
 
       - name: Call Kategoria on the full installed registry
         env:

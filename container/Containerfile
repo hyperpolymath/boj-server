@@ -34,6 +34,7 @@ WORKDIR /build
 ARG BOJ_CARTRIDGES_REF
 ARG BOJ_CARTRIDGES_REPO
 COPY scripts/fetch-cartridges.sh /tmp/fetch-cartridges.sh
+COPY scripts/registry-validator/ /tmp/registry-validator/
 RUN BOJ_CARTRIDGES_REF="$BOJ_CARTRIDGES_REF" \
     BOJ_CARTRIDGES_REPO="$BOJ_CARTRIDGES_REPO" \
     BOJ_CARTRIDGES_PATH=/build/cartridges \

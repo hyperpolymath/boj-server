@@ -28,6 +28,7 @@
 
 set -euo pipefail
 
+HOST_VALIDATOR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/registry-validator"
 TARGET="${1:-${BOJ_CARTRIDGES_PATH:-$HOME/.boj/cartridges}}"
 REF="${BOJ_CARTRIDGES_REF:-main}"
 REPO="${BOJ_CARTRIDGES_REPO:-https://github.com/hyperpolymath/boj-server-cartridges.git}"
@@ -51,42 +52,24 @@ else
 fi
 
 SRC="$WORK/registry/cartridges"
-if [ ! -d "$SRC" ]; then
-    echo "error: no cartridges/ directory in the registry checkout" >&2
+if [[ ! -d $SRC || -L $SRC ]]; then
+    echo "error: the registry must contain a regular cartridges/ directory" >&2
     exit 1
 fi
 
-# Strict-validate the registry before adopting its manifests. The registry's
-# own CI gate already enforces this against main, but defense-in-depth means
-# we never copy known-bad manifests into a host cache.
-#
-# Current registries ship a Bun validator and lockfile. Older snapshots may
-# supply the Deno task or predate the standalone validator.
-VALIDATOR="$WORK/registry/tools/validate-cartridges"
-if [[ -f $WORK/registry/bun.lock && -f $VALIDATOR/main.js ]]; then
-    command -v bun >/dev/null || { echo "error: the pinned registry validator requires Bun" >&2; exit 1; }
-    echo "Strict-validating registry manifests with its locked Bun validator..."
-    (
-        cd "$WORK/registry"
-        bun install --frozen-lockfile --ignore-scripts
-        bun tools/validate-cartridges/main.js --strict
-    )
-elif [ -d "$VALIDATOR" ] && command -v deno >/dev/null 2>&1; then
-    echo "Strict-validating registry manifests against bundled schema..."
-    if ! (cd "$VALIDATOR" && deno task strict); then
-        echo "error: registry failed strict schema validation; refusing to populate cache" >&2
-        echo "  re-run with verbose output:" >&2
-        echo "    cd $VALIDATOR && deno task audit-verbose" >&2
-        exit 1
-    fi
-    echo "  registry strict-valid"
-else
-    if [ ! -d "$VALIDATOR" ]; then
-        echo "note: registry has no tools/validate-cartridges — skipping strict pre-validation"
-    else
-        echo "note: deno not installed — skipping strict pre-validation; catalog will validate at load"
-    fi
-fi
+# The host owns the validator, lockfile, helper and schema. They are copied
+# from boj-server-cartridges@a9090d513fcb79894f9cc4e001c48fe150c0280e.
+# Only the manifest tree is input from the selected registry. Keep both Bun's
+# working directory and its dependency resolution outside that checkout.
+command -v bun >/dev/null || { echo "error: the host registry validator requires Bun" >&2; exit 1; }
+mkdir "$WORK/validator"
+cp -R "$HOST_VALIDATOR"/{package.json,bun.lock,schemas,tools} "$WORK/validator/"
+echo "Strict-validating registry manifests with the host's pinned Bun validator..."
+(
+    cd "$WORK/validator"
+    bun install --frozen-lockfile --ignore-scripts
+    BOJ_VALIDATION_ROOT="$SRC" bun tools/validate-cartridges/main.js --strict
+)
 
 # Stage the flattened tree beside the target, then swap it in, so a concurrent
 # reader never observes a half-populated cache.
@@ -109,11 +92,11 @@ done < <(find "$SRC" -path "$SRC/templates" -prune -o -type f -name cartridge.js
 
 echo "Flattened $count cartridges"
 
-# Also copy the registry's pinned schema mirror beside the cache. The Elixir
+# Copy the same host-pinned schema used for validation beside the cache. The Elixir
 # catalog (BojRest.Catalog) defaults to looking for the schema at
 # <root>/../schemas/cartridge-v1.json, so placing it as a sibling of the
 # flattened cartridges directory makes the cache self-contained.
-SCHEMA_SRC="$WORK/registry/schemas"
+SCHEMA_SRC="$WORK/validator/schemas"
 if [ -d "$SCHEMA_SRC" ]; then
     SCHEMA_STAGE="$STAGE.schemas"
     rm -rf "$SCHEMA_STAGE"

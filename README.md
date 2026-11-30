@@ -191,7 +191,7 @@ category for both `dependent types` and `integer`. This operation classifies
 teaching examples by keyword. The full registry inventory is available in
 [the public catalogue](https://github.com/hyperpolymath/boj-server-cartridges/blob/main/site/catalog.json).
 
-From the BoJ checkout on x86-64 Linux, use Zig 0.16.0, Bun 1.3.14, Elixir 1.18 and OTP 27. In the first terminal, install the registry in a fresh cache, build the native host and cartridge, then start the loopback server.
+From the BoJ checkout on x86-64 Linux, use Zig 0.16.0, Bun 1.3.14, Elixir 1.18 and OTP 27. The host supplies the validator and schema for registry manifests. In the first terminal, install the registry in a fresh cache, build the native host and cartridge, then start the loopback server.
 
 ``` bash
 export BOJ_CARTRIDGES_PATH="$(mktemp -d)/cartridges"
