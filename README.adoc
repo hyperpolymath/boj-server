@@ -191,7 +191,7 @@ at revision `a9090d513fcb79894f9cc4e001c48fe150c0280e`. It loads that
 library through the loopback REST host and sends two calls through the stdio
 MCP bridge. To repeat the calls against a running host with this cartridge
 installed, run `BOJ_URL=http://127.0.0.1:7700 bash tests/kategoria_mcp.sh`.
-The client uses Deno, curl and jq. It checks the returned input, level and
+The client uses Bash, Deno, curl, jq and GNU timeout. It checks the returned input, level and
 category for both `dependent types` and `integer`. This operation classifies
 teaching examples by keyword. The full registry inventory is available in
 https://github.com/hyperpolymath/boj-server-cartridges/blob/main/site/catalog.json[the public catalogue].
