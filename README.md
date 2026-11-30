@@ -192,7 +192,7 @@ category for both `dependent types` and `integer`. This operation classifies
 teaching examples by keyword. The full registry inventory is available in
 [the public catalogue](https://github.com/hyperpolymath/boj-server-cartridges/blob/main/site/catalog.json).
 
-To install the same library from the BoJ checkout on x86-64 Linux with Zig 0.16.0, use a fresh cache and start the backend with this environment.
+To install the same library from the BoJ checkout on x86-64 Linux with Zig 0.16.0 and Bun 1.3.14, use a fresh cache and start the backend with this environment.
 
 ``` bash
 export BOJ_CARTRIDGES_PATH="$(mktemp -d)/cartridges"

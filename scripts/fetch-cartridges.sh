@@ -60,13 +60,20 @@ fi
 # own CI gate already enforces this against main, but defense-in-depth means
 # we never copy known-bad manifests into a host cache.
 #
-# Skip if the registry doesn't ship the Deno validator (older snapshots).
-# Skip if Deno isn't installed on the host — the catalog will validate at
-# load time regardless.
+# Current registries ship a Bun validator and lockfile. Older snapshots may
+# supply the Deno task or predate the standalone validator.
 VALIDATOR="$WORK/registry/tools/validate-cartridges"
-if [ -d "$VALIDATOR" ] && command -v deno >/dev/null 2>&1; then
+if [[ -f $WORK/registry/bun.lock && -f $VALIDATOR/main.js ]]; then
+    command -v bun >/dev/null || { echo "error: the pinned registry validator requires Bun" >&2; exit 1; }
+    echo "Strict-validating registry manifests with its locked Bun validator..."
+    (
+        cd "$WORK/registry"
+        bun install --frozen-lockfile --ignore-scripts
+        bun tools/validate-cartridges/main.js --strict
+    )
+elif [ -d "$VALIDATOR" ] && command -v deno >/dev/null 2>&1; then
     echo "Strict-validating registry manifests against bundled schema..."
-    if ! (cd "$VALIDATOR" && deno task strict >/dev/null 2>&1); then
+    if ! (cd "$VALIDATOR" && deno task strict); then
         echo "error: registry failed strict schema validation; refusing to populate cache" >&2
         echo "  re-run with verbose output:" >&2
         echo "    cd $VALIDATOR && deno task audit-verbose" >&2
@@ -93,12 +100,12 @@ while IFS= read -r manifest; do
     cart_dir="$(dirname "$manifest")"
     name="$(basename "$cart_dir")"
     if [ -e "$STAGE/$name" ]; then
-        echo "warning: duplicate cartridge name '$name' — keeping first, skipping $cart_dir" >&2
-        continue
+        echo "error: duplicate installable cartridge name '$name' at $cart_dir" >&2
+        exit 1
     fi
     cp -r "$cart_dir" "$STAGE/$name"
     count=$((count + 1))
-done < <(find "$SRC" -type f -name cartridge.json | sort)
+done < <(find "$SRC" -path "$SRC/templates" -prune -o -type f -name cartridge.json -print | sort)
 
 echo "Flattened $count cartridges"
 

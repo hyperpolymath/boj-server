@@ -111,12 +111,20 @@ jobs:
           (cd ffi/zig && zig build && zig build invoke)
           (cd tests/fixtures/cartridges/feedback-mcp/ffi && zig build)
 
+      - name: Provision the registry validator
+        uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: 1.3.14
+
       - name: Install the pinned registry and build its public type-theory cartridge
         env:
           BOJ_CARTRIDGES_REF: a9090d513fcb79894f9cc4e001c48fe150c0280e
         run: |
           set -euo pipefail
           bash scripts/fetch-cartridges.sh "$RUNNER_TEMP/boj-pilot/cartridges"
+          manifests=("$RUNNER_TEMP/boj-pilot/cartridges"/*/cartridge.json)
+          test "${#manifests[@]}" -eq 141
+          test ! -e "$RUNNER_TEMP/boj-pilot/cartridges/gossamer-mcp"
           cp -R "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp" tests/fixtures/cartridges/
           cd tests/fixtures/cartridges/kategoria-mcp/ffi
           zig build
