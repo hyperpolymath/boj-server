@@ -280,6 +280,9 @@ echo ""
 # Step 8: MCP Bridge (JSON-RPC over stdio)
 # ═══════════════════════════════════════════════════════════════════════
 bold "Step 8: MCP bridge"
+if [[ ${BOJ_E2E_KATEGORIA:-0} == 1 ]]; then
+    BOJ_URL="$BASE_URL" bash "$SCRIPT_DIR/kategoria_mcp.sh" || exit 1
+fi
 
 if [[ -z "$MCP_RUNNER" ]]; then
     yellow "  SKIP: no node/deno — MCP bridge tests skipped"

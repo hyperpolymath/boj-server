@@ -184,6 +184,20 @@ Task-claim collision-freedom is a *task-level* guarantee, not a git-level lock: 
 
 == Cartridges
 
+=== Try one type-theory cartridge
+
+The remote E2E suite builds the public registry's `kategoria-mcp` Zig library
+at revision `a9090d513fcb79894f9cc4e001c48fe150c0280e`. It loads that
+library through the loopback REST host and sends two calls through the stdio
+MCP bridge. To repeat the calls against a running host with this cartridge
+installed, run `BOJ_URL=http://127.0.0.1:7700 bash tests/kategoria_mcp.sh`.
+The client uses Deno, curl and jq. It checks the returned input, level and
+category for both `dependent types` and `integer`. This operation classifies
+teaching examples by keyword. The full registry inventory is available in
+https://github.com/hyperpolymath/boj-server-cartridges/blob/main/site/catalog.json[the public catalogue].
+
+=== Catalogue and availability
+
 BoJ catalogues *125 cartridges* across trust tiers (Teranga / Shield / Ayo). Be clear about what that means:
 
 * *Catalogued ≠ live.* `boj++_++menu` lists the full catalogue, but most cartridges report `available: false`. They are entries describing a capability — its API base URL, auth model (often brokered through `vault-mcp`), and any native FFI path — not a running service.
