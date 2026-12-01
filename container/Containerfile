@@ -22,28 +22,31 @@
 ARG BOJ_CARTRIDGES_REF=main
 ARG BOJ_CARTRIDGES_REPO=https://github.com/hyperpolymath/boj-server-cartridges.git
 
-FROM cgr.dev/chainguard/wolfi-base:latest AS zig-builder
+FROM docker.io/oven/bun:1.3.14@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4 AS bun-runtime
+FROM cgr.dev/chainguard/wolfi-base:latest AS registry-cache
 
-RUN apk add --no-cache build-base git bash curl xz
-# Pin Zig to the repo-declared version (.tool-versions: 0.15.1); wolfi apk zig rolls forward and breaks the build
-RUN curl -fsSL https://ziglang.org/download/0.15.1/zig-x86_64-linux-0.15.1.tar.xz -o /tmp/zig.tar.xz \
-    && mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
-ENV PATH=/opt/zig:${PATH}
-
+RUN apk add --no-cache bash ca-certificates git libstdc++
+COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /build
-
-# Copy Zig source
-COPY ffi/zig/ ffi/zig/
 
 # Fetch the cartridge tree from the registry into /build/cartridges, flattened to
 # <name>/ (the layout the build loops below and the runtime Catalog both expect).
 ARG BOJ_CARTRIDGES_REF
 ARG BOJ_CARTRIDGES_REPO
 COPY scripts/fetch-cartridges.sh /tmp/fetch-cartridges.sh
+COPY scripts/registry-validator/ /tmp/registry-validator/
 RUN BOJ_CARTRIDGES_REF="$BOJ_CARTRIDGES_REF" \
     BOJ_CARTRIDGES_REPO="$BOJ_CARTRIDGES_REPO" \
     BOJ_CARTRIDGES_PATH=/build/cartridges \
     bash /tmp/fetch-cartridges.sh
+
+FROM registry-cache AS zig-builder
+RUN apk add --no-cache build-base curl xz
+# Pin Zig to the repo-declared version (.tool-versions: 0.15.1); wolfi apk zig rolls forward and breaks the build
+RUN curl -fsSL https://ziglang.org/download/0.15.1/zig-x86_64-linux-0.15.1.tar.xz -o /tmp/zig.tar.xz \
+    && mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
+ENV PATH=/opt/zig:${PATH}
+COPY ffi/zig/ ffi/zig/
 
 # Build boj-invoke CLI (x86_64-linux-gnu target so it uses DlDynLib/real dlopen)
 RUN cd ffi/zig && zig build invoke -Doptimize=ReleaseFast
