@@ -68,7 +68,8 @@ defmodule BojRest.CatalogTest do
   test "get/1 returns {:ok, cart} for model-router-mcp" do
     assert {:ok, cart} = BojRest.Catalog.get("model-router-mcp")
     assert cart["name"] == "model-router-mcp"
-    refute Map.has_key?(cart, "ffi")
+    assert get_in(cart, ["ffi", "abi_version"]) == "ADR-0006"
+    assert get_in(cart, ["ffi", "so_path"]) == "ffi/zig-out/lib/libmodel_router_mcp.so"
   end
 
   # ── property-style invariants ──────────────────────────────────────────────

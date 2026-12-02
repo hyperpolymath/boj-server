@@ -51,7 +51,7 @@ Benchee.run(
     end,
 
     "Catalog.get/1 — hit" => fn ->
-      BojRest.Catalog.get("boj-health")
+      BojRest.Catalog.get("boj-health-mcp")
     end,
 
     "Catalog.get/1 — miss" => fn ->
@@ -93,8 +93,8 @@ Benchee.run(
       conn(:get, "/cartridges") |> BojRest.Router.call(opts)
     end,
 
-    "Router GET /cartridge/boj-health" => fn ->
-      conn(:get, "/cartridge/boj-health") |> BojRest.Router.call(opts)
+    "Router GET /cartridge/boj-health-mcp" => fn ->
+      conn(:get, "/cartridge/boj-health-mcp") |> BojRest.Router.call(opts)
     end
   },
   time: 3,

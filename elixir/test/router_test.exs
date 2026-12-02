@@ -81,20 +81,21 @@ defmodule BojRest.RouterTest do
 
   # ── single cartridge ───────────────────────────────────────────────────────
 
-  test "GET /cartridge/boj-health returns metadata" do
-    conn = conn(:get, "/cartridge/boj-health") |> BojRest.Router.call(@opts)
+  test "GET /cartridge/boj-health-mcp returns metadata" do
+    conn = conn(:get, "/cartridge/boj-health-mcp") |> BojRest.Router.call(@opts)
     assert conn.status == 200
     body = Jason.decode!(conn.resp_body)
-    assert body["name"] == "boj-health"
+    assert body["name"] == "boj-health-mcp"
     assert Map.has_key?(body, "ffi")
   end
 
-  test "GET /cartridge/model-router-mcp returns metadata without ffi" do
+  test "GET /cartridge/model-router-mcp returns native ADR-0006 metadata" do
     conn = conn(:get, "/cartridge/model-router-mcp") |> BojRest.Router.call(@opts)
     assert conn.status == 200
     body = Jason.decode!(conn.resp_body)
     assert body["name"] == "model-router-mcp"
-    refute Map.has_key?(body, "ffi")
+    assert get_in(body, ["ffi", "abi_version"]) == "ADR-0006"
+    assert get_in(body, ["ffi", "so_path"]) == "ffi/zig-out/lib/libmodel_router_mcp.so"
   end
 
   test "GET /cartridge/unknown-xyz-999 is 404" do
@@ -145,27 +146,23 @@ defmodule BojRest.RouterTest do
 
   @tag :e2e
   test "POST /cartridge/model-router-mcp/invoke accepts 'operation' alias for 'tool'" do
-    case BojRest.JsInvoker.deno_path() do
-      nil -> :ok
-      _deno ->
-        conn =
-          conn(
-            :post,
-            "/cartridge/model-router-mcp/invoke",
-            Jason.encode!(%{
-              operation: "classify_task",
-              params: %{task: "Count tokens in a file"}
-            })
-          )
-          |> put_req_header("content-type", "application/json")
-          |> BojRest.Router.call(@opts)
+    conn =
+      conn(
+        :post,
+        "/cartridge/model-router-mcp/invoke",
+        Jason.encode!(%{
+          operation: "classify_task",
+          params: %{task: "Count tokens in a file"}
+        })
+      )
+      |> put_req_header("content-type", "application/json")
+      |> BojRest.Router.call(@opts)
 
-        # Should route correctly — not 400 (missing tool) or 404 (unknown cartridge)
-        assert conn.status == 200
-        body = Jason.decode!(conn.resp_body)
-        assert is_map(body)
-        assert Map.has_key?(body, "complexity")
-    end
+    # Should route correctly — not 400 (missing tool) or 404 (unknown cartridge)
+    assert conn.status == 200
+    body = Jason.decode!(conn.resp_body)
+    assert is_map(body)
+    assert Map.has_key?(body, "complexity")
   end
 
   # ── echidna-llm-mcp cartridge presence ────────────────────────────────────
@@ -182,31 +179,25 @@ defmodule BojRest.RouterTest do
     assert "suggest_tactics" in tool_names
   end
 
-  # ── invoke — JS cartridge E2E ──────────────────────────────────────────────
+  # ── invoke — native cartridge E2E ──────────────────────────────────────────────
 
   @tag :e2e
   test "POST /cartridge/model-router-mcp/invoke classify_task returns result" do
-    case BojRest.JsInvoker.deno_path() do
-      nil ->
-        :ok
+    conn =
+      conn(
+        :post,
+        "/cartridge/model-router-mcp/invoke",
+        Jason.encode!(%{
+          tool: "classify_task",
+          arguments: %{task: "Summarise a PDF document"}
+        })
+      )
+      |> put_req_header("content-type", "application/json")
+      |> BojRest.Router.call(@opts)
 
-      _deno ->
-        conn =
-          conn(
-            :post,
-            "/cartridge/model-router-mcp/invoke",
-            Jason.encode!(%{
-              tool: "classify_task",
-              arguments: %{task: "Summarise a PDF document"}
-            })
-          )
-          |> put_req_header("content-type", "application/json")
-          |> BojRest.Router.call(@opts)
-
-        assert conn.status == 200
-        body = Jason.decode!(conn.resp_body)
-        assert is_map(body)
-    end
+    assert conn.status == 200
+    body = Jason.decode!(conn.resp_body)
+    assert is_map(body)
   end
 
   # ── catch-all ──────────────────────────────────────────────────────────────
@@ -234,8 +225,8 @@ defmodule BojRest.RouterTest do
     assert body["count"] > 100
   end
 
-  test "GET /cartridge/boj-health has a tools list" do
-    conn = conn(:get, "/cartridge/boj-health") |> BojRest.Router.call(@opts)
+  test "GET /cartridge/boj-health-mcp has a tools list" do
+    conn = conn(:get, "/cartridge/boj-health-mcp") |> BojRest.Router.call(@opts)
     body = Jason.decode!(conn.resp_body)
     assert is_list(body["tools"])
     assert length(body["tools"]) > 0
@@ -248,9 +239,9 @@ defmodule BojRest.RouterTest do
     assert length(body["tools"]) > 0
   end
 
-  test "POST /cartridge/boj-health/invoke without tool field is 400" do
+  test "POST /cartridge/boj-health-mcp/invoke without tool field is 400" do
     conn =
-      conn(:post, "/cartridge/boj-health/invoke", Jason.encode!(%{}))
+      conn(:post, "/cartridge/boj-health-mcp/invoke", Jason.encode!(%{}))
       |> put_req_header("content-type", "application/json")
       |> BojRest.Router.call(@opts)
 
@@ -279,7 +270,7 @@ defmodule BojRest.RouterTest do
       conn(:get, "/health"),
       conn(:get, "/menu"),
       conn(:get, "/cartridges"),
-      conn(:get, "/cartridge/boj-health"),
+      conn(:get, "/cartridge/boj-health-mcp"),
       conn(:get, "/cartridge/__unknown_xyz__"),
       conn(:get, "/no/such/route")
     ]
@@ -314,20 +305,20 @@ defmodule BojRest.RouterTest do
 
   # ── cartridge field coverage ──────────────────────────────────────────────
 
-  test "GET /cartridge/boj-health has description field" do
-    conn = conn(:get, "/cartridge/boj-health") |> BojRest.Router.call(@opts)
+  test "GET /cartridge/boj-health-mcp has description field" do
+    conn = conn(:get, "/cartridge/boj-health-mcp") |> BojRest.Router.call(@opts)
     body = Jason.decode!(conn.resp_body)
     assert is_binary(body["description"]) and byte_size(body["description"]) > 0
   end
 
-  test "GET /cartridge/boj-health has tier field" do
-    conn = conn(:get, "/cartridge/boj-health") |> BojRest.Router.call(@opts)
+  test "GET /cartridge/boj-health-mcp has tier field" do
+    conn = conn(:get, "/cartridge/boj-health-mcp") |> BojRest.Router.call(@opts)
     body = Jason.decode!(conn.resp_body)
     assert is_binary(body["tier"])
   end
 
-  test "GET /cartridge/boj-health has auth.method field" do
-    conn = conn(:get, "/cartridge/boj-health") |> BojRest.Router.call(@opts)
+  test "GET /cartridge/boj-health-mcp has auth.method field" do
+    conn = conn(:get, "/cartridge/boj-health-mcp") |> BojRest.Router.call(@opts)
     body = Jason.decode!(conn.resp_body)
     assert is_binary(get_in(body, ["auth", "method"]))
   end
@@ -363,25 +354,21 @@ defmodule BojRest.RouterTest do
 
   @tag :e2e
   test "POST /cartridge/model-router-mcp/invoke estimate_cost returns result" do
-    case BojRest.JsInvoker.deno_path() do
-      nil -> :ok
-      _deno ->
-        conn =
-          conn(:post, "/cartridge/model-router-mcp/invoke",
-               Jason.encode!(%{tool: "estimate_cost", arguments: %{estimated_tokens: 500}}))
-          |> put_req_header("content-type", "application/json")
-          |> BojRest.Router.call(@opts)
+    conn =
+      conn(:post, "/cartridge/model-router-mcp/invoke",
+           Jason.encode!(%{tool: "estimate_cost", arguments: %{estimated_tokens: 500}}))
+      |> put_req_header("content-type", "application/json")
+      |> BojRest.Router.call(@opts)
 
-        assert conn.status == 200
-        assert {:ok, _} = Jason.decode(conn.resp_body)
-    end
+    assert conn.status == 200
+    assert {:ok, _} = Jason.decode(conn.resp_body)
   end
 
   # ── Trust-level enforcement (Phase 9 auth) ──────────────────────────────────
 
   # airtable-mcp has auth.method=bearer_token → requires authenticated trust
   @keyed_cart "airtable-mcp"
-  @public_cart "boj-health"
+  @public_cart "boj-health-mcp"
 
   test "POST /invoke on keyed cartridge from loopback without header → allowed (loopback bypass)" do
     conn =

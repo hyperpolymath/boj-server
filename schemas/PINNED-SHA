@@ -2,21 +2,25 @@
 
 This file records the canonical-schema pin for `schemas/cartridge-v1.json`.
 
-Pin source:  https://github.com/hyperpolymath/standards (PR #200, merged 2026-05-26)
-Pin commit:  7c2b815
+Pin source:  https://github.com/hyperpolymath/standards (PR #373)
+Pin commit:  f5f0506a6ec88e574753eee701a268e0d4b3a7f2
 Pin path:    cartridges/cartridge-v1.json
-Pin SHA-256: 033e2fa8cbee5338fbdd73dfd86ac2a3ca76536af31d0ac4a8184f38a6718997
-Pin bytes:   5613
+Pin blob:    fd2ac67045efca90500e0e549e5ca97b817bf12f
+Pin SHA-256: 7d03f79f9c881784eba21670ac86130371d02f54483b373c8673587c49ab8d08
+Pin bytes:   5612
 
-Local mirror verified byte-identical to standards@7c2b815:cartridges/cartridge-v1.json
-on 2026-05-30. See `SCHEMA-MIRROR.md` for the pinning ceremony rationale.
+Local mirror verified byte-identical to the pinned canonical file on 2026-11-25.
+This is also the revision pinned by boj-server-cartridges. Standards PR #373
+normalised the licence description; boj-server commit 40f145a4 had already
+applied that one-byte change without updating this record. No schema validation
+rules change in this pin refresh. See `SCHEMA-MIRROR.adoc` for the pinning process.
 
 To re-verify:
 
-    git -C ../standards show 7c2b815:cartridges/cartridge-v1.json | sha256sum
+    git -C ../standards show f5f0506a6ec88e574753eee701a268e0d4b3a7f2:cartridges/cartridge-v1.json | sha256sum
     sha256sum schemas/cartridge-v1.json
 
-Both must print 033e2fa8cbee5338fbdd73dfd86ac2a3ca76536af31d0ac4a8184f38a6718997.
+Both must print 7d03f79f9c881784eba21670ac86130371d02f54483b373c8673587c49ab8d08.
 
 When `standards` advances `cartridges/cartridge-v1.json` (v1.x minor or v2),
 update both this file and `cartridge-v1.json` (or add `cartridge-v2.json`) in a

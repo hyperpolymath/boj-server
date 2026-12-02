@@ -104,7 +104,7 @@ defmodule BojRest.AspectTest do
     end
 
     test "GET /cartridge/:name returns application/json" do
-      conn = conn(:get, "/cartridge/boj-health") |> BojRest.Router.call(@opts)
+      conn = conn(:get, "/cartridge/boj-health-mcp") |> BojRest.Router.call(@opts)
       assert get_resp_header(conn, "content-type") |> hd() =~ "application/json"
     end
 
@@ -175,8 +175,8 @@ defmodule BojRest.AspectTest do
     end
 
     test "Catalog.get/1 returns the same result on repeated calls" do
-      result1 = BojRest.Catalog.get("boj-health")
-      result2 = BojRest.Catalog.get("boj-health")
+      result1 = BojRest.Catalog.get("boj-health-mcp")
+      result2 = BojRest.Catalog.get("boj-health-mcp")
       assert result1 == result2
     end
 
