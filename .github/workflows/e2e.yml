@@ -46,13 +46,14 @@ jobs:
         run: |
           set -uo pipefail
           run=true
+          relevant='^(adapter/|ffi/|mcp-bridge/|tests/|src/|elixir/|scripts/registry-validator/|scripts/fetch-cartridges\.sh$|container/Containerfile$|\.dockerignore$|\.github/workflows/e2e\.yml$)'
           if [ "$EVENT" = pull_request ]; then
             git fetch --no-tags --depth=200 origin "$BASE" 2>/dev/null \
               && changed=$(git diff --name-only "origin/${BASE}...HEAD" 2>/dev/null) \
-              && { printf '%s\n' "$changed" | grep -qE '^adapter/|^ffi/|^mcp-bridge/|^tests/|^src/' && run=true || run=false; }
+              && { grep -qE "$relevant" <<< "$changed" && run=true || run=false; }
           elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
             changed=$(git diff --name-only "${BEFORE}...${GITHUB_SHA}" 2>/dev/null) \
-              && { printf '%s\n' "$changed" | grep -qE '^adapter/|^ffi/|^mcp-bridge/|^tests/|^src/' && run=true || run=false; }
+              && { grep -qE "$relevant" <<< "$changed" && run=true || run=false; }
           fi
           printf 'run=%s\n' "$run" >> "$GITHUB_OUTPUT"
           echo "relevant=$run; changed files:"; printf '%s\n' "${changed:-<none computed>}"
@@ -64,6 +65,8 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      BOJ_CARTRIDGES_REF: a9090d513fcb79894f9cc4e001c48fe150c0280e
 
     steps:
       - name: Checkout
@@ -111,7 +114,57 @@ jobs:
           (cd ffi/zig && zig build && zig build invoke)
           (cd tests/fixtures/cartridges/feedback-mcp/ffi && zig build)
 
+      - name: Provision the registry validator
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+
+      - name: Install the pinned registry and build its public type-theory cartridge
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-cartridges.sh "$RUNNER_TEMP/boj-pilot/cartridges"
+          manifests=("$RUNNER_TEMP/boj-pilot/cartridges"/*/cartridge.json)
+          test "${#manifests[@]}" -eq 141
+          test ! -e "$RUNNER_TEMP/boj-pilot/cartridges/gossamer-mcp"
+          cp -R "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp" tests/fixtures/cartridges/
+          (cd "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp/ffi" && zig build)
+          cp -R "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp/ffi/zig-out" tests/fixtures/cartridges/kategoria-mcp/ffi/
+
+      - name: Validate a custom registry using only host-owned code and schema
+        run: bash tests/registry-installer.sh "$RUNNER_TEMP/boj-pilot/cartridges/kategoria-mcp/cartridge.json"
+
+      - name: Call Kategoria on the full installed registry
+        env:
+          BOJ_PORT: '17700'
+          BOJ_BIND_IP: 127.0.0.1
+          BOJ_URL: http://127.0.0.1:17700
+        run: |
+          set -euo pipefail
+          export BOJ_CARTRIDGES_ROOT="$RUNNER_TEMP/boj-pilot/cartridges"
+          export BOJ_DATA_DIR="$RUNNER_TEMP/boj-pilot/data"
+          export BOJ_INVOKE_CLI="$PWD/ffi/zig/zig-out/bin/boj-invoke"
+          (cd elixir && exec mix run --no-halt) >"$RUNNER_TEMP/kategoria-host.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+          curl --fail --silent --show-error --retry-connrefused --retry 30 --retry-delay 1 \
+            "$BOJ_URL/health" | tee /dev/stderr | jq -e '.status == "ok" and .cartridges_loaded == 141'
+          bash tests/kategoria_mcp.sh
+
+      - name: Exercise the production container's registry installation
+        run: |
+          docker build --target registry-cache --build-arg BOJ_CARTRIDGES_REF \
+            --file container/Containerfile --tag boj-registry-cache:ci .
+          docker run --rm --entrypoint bash boj-registry-cache:ci -euc '
+            test "$(bun --version)" = 1.3.14
+            manifests=(/build/cartridges/*/cartridge.json)
+            test "${#manifests[@]}" -eq 141
+            test -f /build/cartridges/kategoria-mcp/cartridge.json
+            test -f /build/schemas/cartridge-v1.json
+          '
+
       - name: Run E2E full test suite
+        env:
+          BOJ_E2E_KATEGORIA: "1"
         run: bash tests/e2e_full.sh
 
       - name: Upload test logs
@@ -241,7 +294,7 @@ jobs:
 
       - name: Install Bun
         if: matrix.runtime == 'bun'
-        uses: oven-sh/setup-bun@v2.2.0
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.x'
 

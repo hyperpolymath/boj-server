@@ -84,4 +84,6 @@ configs/
 k8s/
 setup.sh
 !scripts/fetch-cartridges.sh
+!scripts/registry-validator/
+!scripts/registry-validator/**
 !schemas/cartridge-v1.json

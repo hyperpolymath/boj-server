@@ -17,6 +17,23 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildToolList } from "../lib/tools.js";
+import { fetchCartridges, fetchCartridgeInfo } from "../lib/api-clients.js";
+import { OFFLINE_MENU } from "../lib/offline-menu.js";
+
+test("offline discovery includes each Ayo-tier cartridge in list and detail", async () => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("offline for this test"); };
+  try {
+    const { cartridges } = await fetchCartridges();
+    assert.ok(OFFLINE_MENU.tier_ayo.length > 0);
+    for (const cartridge of OFFLINE_MENU.tier_ayo) {
+      assert.ok(cartridges.includes(cartridge.name));
+      assert.deepEqual(await fetchCartridgeInfo(cartridge.name), cartridge);
+    }
+  } finally {
+    globalThis.fetch = previous;
+  }
+});
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Bundled cartridges/ was retired (canonical source:

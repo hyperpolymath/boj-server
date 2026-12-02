@@ -74,20 +74,20 @@ async function fetchMenu() {
   }
 }
 
+async function offlineCartridges() {
+  const { OFFLINE_MENU } = await import("./offline-menu.js");
+  return [...OFFLINE_MENU.tier_teranga, ...OFFLINE_MENU.tier_shield, ...OFFLINE_MENU.tier_ayo];
+}
+
 /** @returns {Promise<object>} */
 async function fetchCartridges() {
   try {
     const res = await fetch(`${BOJ_BASE}/cartridges`);
     return await res.json();
   } catch {
-    const { OFFLINE_MENU } = await import("./offline-menu.js");
     return {
       note: "Offline mode — cartridge matrix available when BoJ REST API is running",
-      cartridges: Object.keys(
-        OFFLINE_MENU.tier_teranga
-          .concat(OFFLINE_MENU.tier_shield)
-          .reduce((acc, c) => { acc[c.name] = c.domain; return acc; }, {})
-      ),
+      cartridges: [...new Set((await offlineCartridges()).map(cart => cart.name))],
     };
   }
 }
@@ -130,8 +130,7 @@ async function fetchCartridgeInfo(name) {
     const res = await fetch(`${BOJ_BASE}/cartridge/${encodeURIComponent(name)}`);
     return await res.json();
   } catch {
-    const { OFFLINE_MENU } = await import("./offline-menu.js");
-    const all = OFFLINE_MENU.tier_teranga.concat(OFFLINE_MENU.tier_shield);
+    const all = await offlineCartridges();
     const found = all.find(c => c.name === name);
     return found || { error: `Unknown cartridge: ${name}` };
   }

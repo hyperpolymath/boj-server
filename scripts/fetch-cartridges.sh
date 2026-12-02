@@ -28,6 +28,7 @@
 
 set -euo pipefail
 
+HOST_VALIDATOR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/registry-validator"
 TARGET="${1:-${BOJ_CARTRIDGES_PATH:-$HOME/.boj/cartridges}}"
 REF="${BOJ_CARTRIDGES_REF:-main}"
 REPO="${BOJ_CARTRIDGES_REPO:-https://github.com/hyperpolymath/boj-server-cartridges.git}"
@@ -37,37 +38,23 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "Fetching cartridges from $REPO@$REF"
-git clone --depth 1 --branch "$REF" "$REPO" "$WORK/registry"
-
-SRC="$WORK/registry/cartridges"
-if [ ! -d "$SRC" ]; then
-    echo "error: no cartridges/ directory in the registry checkout" >&2
-    exit 1
+if [[ $REF =~ ^[0-9a-fA-F]{40}$ ]]; then
+    git init -q "$WORK/registry"
+    git -C "$WORK/registry" remote add origin "$REPO"
+    git -C "$WORK/registry" fetch --depth 1 --no-tags origin "$REF"
+    git -C "$WORK/registry" checkout -q --detach FETCH_HEAD
+    [[ $(git -C "$WORK/registry" rev-parse HEAD) == "${REF,,}" ]] || {
+        echo "error: registry checkout does not match the requested commit" >&2
+        exit 1
+    }
+else
+    git clone --depth 1 --branch "$REF" "$REPO" "$WORK/registry"
 fi
 
-# Strict-validate the registry before adopting its manifests. The registry's
-# own CI gate already enforces this against main, but defense-in-depth means
-# we never copy known-bad manifests into a host cache.
-#
-# Skip if the registry doesn't ship the Deno validator (older snapshots).
-# Skip if Deno isn't installed on the host — the catalog will validate at
-# load time regardless.
-VALIDATOR="$WORK/registry/tools/validate-cartridges"
-if [ -d "$VALIDATOR" ] && command -v deno >/dev/null 2>&1; then
-    echo "Strict-validating registry manifests against bundled schema..."
-    if ! (cd "$VALIDATOR" && deno task strict >/dev/null 2>&1); then
-        echo "error: registry failed strict schema validation; refusing to populate cache" >&2
-        echo "  re-run with verbose output:" >&2
-        echo "    cd $VALIDATOR && deno task audit-verbose" >&2
-        exit 1
-    fi
-    echo "  registry strict-valid"
-else
-    if [ ! -d "$VALIDATOR" ]; then
-        echo "note: registry has no tools/validate-cartridges — skipping strict pre-validation"
-    else
-        echo "note: deno not installed — skipping strict pre-validation; catalog will validate at load"
-    fi
+SRC="$WORK/registry/cartridges"
+if [[ ! -d $SRC || -L $SRC ]]; then
+    echo "error: the registry must contain a regular cartridges/ directory" >&2
+    exit 1
 fi
 
 # Stage the flattened tree beside the target, then swap it in, so a concurrent
@@ -82,20 +69,35 @@ while IFS= read -r manifest; do
     cart_dir="$(dirname "$manifest")"
     name="$(basename "$cart_dir")"
     if [ -e "$STAGE/$name" ]; then
-        echo "warning: duplicate cartridge name '$name' — keeping first, skipping $cart_dir" >&2
-        continue
+        echo "error: duplicate installable cartridge name '$name' at $cart_dir" >&2
+        exit 1
     fi
     cp -r "$cart_dir" "$STAGE/$name"
     count=$((count + 1))
-done < <(find "$SRC" -type f -name cartridge.json | sort)
+done < <(find "$SRC" -path "$SRC/templates" -prune -o -type f -name cartridge.json -print | sort)
+
+# The host owns the validator, lockfile, helper and schema. They are derived
+# from boj-server-cartridges@a9090d513fcb79894f9cc4e001c48fe150c0280e.
+# Only the manifest tree is input from the selected registry. Keep both Bun's
+# working directory and its dependency resolution outside that checkout.
+command -v bun >/dev/null || { echo "error: the host registry validator requires Bun" >&2; exit 1; }
+mkdir "$WORK/validator"
+cp -R "$HOST_VALIDATOR"/{package.json,bun.lock,schemas,tools} "$WORK/validator/"
+validation_root="$(cd -- "$STAGE" && pwd)"
+echo "Strict-validating registry manifests with the host's pinned Bun validator..."
+(
+    cd "$WORK/validator"
+    bun install --frozen-lockfile --ignore-scripts
+    BOJ_VALIDATION_ROOT="$validation_root" bun tools/validate-cartridges/main.js --strict
+)
 
 echo "Flattened $count cartridges"
 
-# Also copy the registry's pinned schema mirror beside the cache. The Elixir
+# Copy the same host-pinned schema used for validation beside the cache. The Elixir
 # catalog (BojRest.Catalog) defaults to looking for the schema at
 # <root>/../schemas/cartridge-v1.json, so placing it as a sibling of the
 # flattened cartridges directory makes the cache self-contained.
-SCHEMA_SRC="$WORK/registry/schemas"
+SCHEMA_SRC="$WORK/validator/schemas"
 if [ -d "$SCHEMA_SRC" ]; then
     SCHEMA_STAGE="$STAGE.schemas"
     rm -rf "$SCHEMA_STAGE"
