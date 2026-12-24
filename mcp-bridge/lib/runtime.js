@@ -28,14 +28,32 @@ export const pid = isDeno
 
 const encoder = new TextEncoder();
 
+/**
+ * Write every byte. One write may take only part of the buffer (a pipe holds
+ * 64 KiB) or, on a non-blocking descriptor, none of it (EAGAIN).
+ * @param {(chunk: Uint8Array) => number} write one write, returning the bytes taken
+ * @param {Uint8Array} buf
+ */
+export function writeAllSync(write, buf) {
+  let sent = 0;
+  while (sent < buf.length) {
+    try {
+      sent += write(buf.subarray(sent));
+    } catch (e) {
+      if (e?.code !== "EAGAIN" && e?.name !== "WouldBlock") throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); // reader is behind: wait 5 ms
+    }
+  }
+}
+
 export const stdout = {
   /** @param {Uint8Array|string} data */
   writeSync(data) {
     const buf = typeof data === "string" ? encoder.encode(data) : data;
     if (isDeno) {
-      globalThis.Deno.stdout.writeSync(buf);
+      writeAllSync((b) => globalThis.Deno.stdout.writeSync(b), buf);
     } else if (typeof process !== "undefined") {
-      writeFdSync(process.stdout.fd, buf);
+      writeAllSync((b) => writeFdSync(process.stdout.fd, b), buf);
     }
   }
 };
@@ -45,9 +63,9 @@ export const stderr = {
   writeSync(data) {
     const buf = typeof data === "string" ? encoder.encode(data) : data;
     if (isDeno) {
-      globalThis.Deno.stderr.writeSync(buf);
+      writeAllSync((b) => globalThis.Deno.stderr.writeSync(b), buf);
     } else if (typeof process !== "undefined") {
-      writeFdSync(process.stderr.fd, buf);
+      writeAllSync((b) => writeFdSync(process.stderr.fd, b), buf);
     }
   }
 };
