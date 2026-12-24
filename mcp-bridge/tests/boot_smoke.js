@@ -23,7 +23,8 @@
 //   node mcp-bridge/tests/boot_smoke.js deno run --allow-net --allow-env --allow-read mcp-bridge/main.js
 //   node mcp-bridge/tests/boot_smoke.js bun mcp-bridge/main.js
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { Buffer } from "node:buffer";
 import process from "node:process";
 
 const TIMEOUT_MS = 30_000;
@@ -101,6 +102,25 @@ child.on("close", (code) => {
   const tools = responses.find((r) => r.id === 2);
   if (!Array.isArray(tools?.result?.tools) || tools.result.tools.length === 0) {
     return fail("no tools/list response with a non-empty result.tools");
+  }
+
+  // The same requests down a real pipe whose reader starts late. A pipe holds
+  // 64 KiB and the tool list is larger, so a writer that ignores short writes
+  // sends a truncated line and the client waits for ever.
+  const slow = spawnSync("sh", ["-c", '"$@" | { sleep 1; cat; }', "sh", ...argv], {
+    input: payload,
+    env: { ...process.env, BOJ_TRANSPORT: "stdio" },
+    encoding: "utf8",
+    timeout: TIMEOUT_MS,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  const slowList = slow.stdout.split("\n").find((l) => l.includes('"id":2')) ?? "";
+  let slowCount = -1;
+  try {
+    slowCount = JSON.parse(slowList).result.tools.length;
+  } catch { /* truncated or missing: reported below */ }
+  if (slowCount !== tools.result.tools.length) {
+    return fail(`slow reader got ${Buffer.byteLength(slowList)} bytes of tools/list and ${slowCount} tools, want ${tools.result.tools.length}`);
   }
 
   console.log(
