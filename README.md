@@ -261,6 +261,7 @@ Key environment variables (full schema in [`glama.json`](glama.json)):
 | `BOJ_TRANSPORT` | `stdio` | `stdio` / `http` / `both`. |
 | `BOJ_HTTP_PORT` / `BOJ_HTTP_BIND` | `7780` / `127.0.0.1` | HTTP transport port and bind address. |
 | `BOJ_HTTP_AUTH` / `BOJ_HTTP_AUTH_TOKENS` | `none` / — | HTTP auth mode and accepted bearer tokens. |
+| `BOJ_HTTP_ALLOWED_ORIGINS` | — | Browser origins (CSV) allowed besides loopback. Clients that are not browsers send no `Origin` and need nothing. |
 | `COORD_BACKEND_URL` | `http://127.0.0.1:7745` | Coordination bus backend. |
 | `COORD_REQUIRE_NICKEL` | `0` | `1` enables strict Nickel-contract validation on gated envelopes. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | When set, every `tools/call` emits an OTLP/JSON span to `<endpoint>/v1/traces`. |

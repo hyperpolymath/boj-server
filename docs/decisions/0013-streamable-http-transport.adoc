@@ -108,6 +108,26 @@ Default: *`+bearer+` if HTTP transport is enabled and the listener is
 non-loopback*. The bridge refuses to start with `+BOJ_HTTP_AUTH=none+`
 on a non-loopback bind.
 
+==== Request limits
+
+`+BOJ_HTTP_ALLOWED_ORIGINS+` (CSV) lists browser origins allowed besides
+loopback ones. With `+BOJ_HTTP_AUTH=none+` the `+Host+` header must be
+loopback too. The other limits are fixed:
+
+[width="100%",cols="50%,25%,25%",options="header",]
+|===
+|Limit |Node, Bun |Deno
+|Open sessions |1024 |1024
+|Event streams per session |8 |8
+|Request body |2 MiB |2 MiB
+|Time to deliver the body |30 s |30 s
+|Time to deliver the headers |30 s |no limit
+|Open connections |1024 |no limit
+|===
+
+`+Deno.serve+` offers no setting for the last two. If Deno serves clients
+you do not trust, put a proxy in front that sets them.
+
 ==== Deployment targets enabled
 
 [width="100%",cols="34%,33%,33%",options="header",]

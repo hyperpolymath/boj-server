@@ -14,19 +14,32 @@
 // Headers:
 //   Mcp-Session-Id     — server-issued on `initialize`; client sends it
 //                        on every subsequent request
+//   Origin             — if sent, must be loopback or listed in
+//                        BOJ_HTTP_ALLOWED_ORIGINS (CSV)
 //   Authorization      — `Bearer <token>` when BOJ_HTTP_AUTH=bearer
 //
 // Zero deps. Uses Deno.serve / node:http via runtime detection.
 
 import { isDeno, env } from "./runtime.js";
 import { dispatchMcpMessage } from "./dispatcher.js";
-import { info, warn, error as logError } from "./logger.js";
+import { sanitizeErrorMessage } from "./security.js";
+import { info, warn } from "./logger.js";
 
 const DEFAULT_PORT = 7780;
 const DEFAULT_BIND = "127.0.0.1";
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
 const SSE_KEEPALIVE_MS = 25 * 1000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB — same as stdio buffer cap
+
+// Ceilings on state one client can make the server hold.
+const MAX_SESSIONS = 1024;
+const MAX_STREAMS_PER_SESSION = 8;
+const MAX_CONNECTIONS = 1024;
+// Time allowed for a client to deliver a complete request.
+const REQUEST_TIMEOUT_MS = 30 * 1000;
+// Node and Bun look for late requests only this often (their default is 30 s,
+// which would let a request run to twice its limit).
+const TIMEOUT_CHECK_MS = 1000;
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1"]);
 
@@ -56,6 +69,44 @@ function isLoopback(host) {
 }
 
 /**
+ * Hostname part of an authority ("host", "host:port", "[v6]:port") in
+ * lower case without brackets, or null when it does not parse.
+ */
+function authorityHostname(authority) {
+  if (typeof authority !== "string" || authority.length === 0) return null;
+  if (/[\s/\\@?#]/.test(authority)) return null;
+  try {
+    return new URL(`http://${authority}`).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Check where a request says it comes from. MCP's Streamable HTTP
+ * transport requires servers to validate Origin.
+ *   - Origin, when present, must be loopback or listed in
+ *     BOJ_HTTP_ALLOWED_ORIGINS. Clients that are not browsers send none.
+ *   - With auth=none the Host must be loopback too.
+ */
+function checkRequestSource({ authMode, allowedOrigins, headers }) {
+  const denied = (error) => ({ ok: false, code: 403, body: { error } });
+  const origin = headers["origin"];
+  if (origin !== undefined && !allowedOrigins?.has(origin)) {
+    let host = null;
+    try {
+      const u = new URL(origin);
+      if (u.protocol === "http:" || u.protocol === "https:") host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    } catch { /* unparseable origin stays null and is refused */ }
+    if (!isLoopback(host)) return denied("origin not allowed");
+  }
+  if (authMode === "none" && !isLoopback(authorityHostname(headers["host"]))) {
+    return denied("host not allowed");
+  }
+  return { ok: true };
+}
+
+/**
  * Read configuration from environment. Returns a normalised opts object
  * used by createHttpServer. Throws on configurations that would expose
  * the bridge unsafely (auth=none + non-loopback bind).
@@ -81,7 +132,9 @@ export function configFromEnv() {
     throw new Error(`Unsupported BOJ_HTTP_AUTH='${authMode}'. PR1 supports 'none' and 'bearer'; mTLS/OIDC owed in PR2.`);
   }
 
-  return { port, bind, authMode, tokens };
+  const allowedOrigins = parseTokens(env.get("BOJ_HTTP_ALLOWED_ORIGINS"));
+
+  return { port, bind, authMode, tokens, allowedOrigins };
 }
 
 // =====================================================================
@@ -89,12 +142,16 @@ export function configFromEnv() {
 // =====================================================================
 
 class SessionManager {
-  constructor({ timeoutMs = SESSION_TIMEOUT_MS } = {}) {
+  constructor({ timeoutMs = SESSION_TIMEOUT_MS, maxSessions = MAX_SESSIONS } = {}) {
     this.timeoutMs = timeoutMs;
+    this.maxSessions = maxSessions;
     this.sessions = new Map();
   }
 
+  /** Mint a session, or return null when the table is full of live ones. */
   create() {
+    if (this.sessions.size >= this.maxSessions) this.expireIdle();
+    if (this.sessions.size >= this.maxSessions) return null;
     const id = makeSessionId();
     this.sessions.set(id, {
       id,
@@ -125,6 +182,11 @@ class SessionManager {
     this.sessions.delete(id);
   }
 
+  /** End every session and its streams, so that shutdown can finish. */
+  closeAll() {
+    for (const id of [...this.sessions.keys()]) this.delete(id);
+  }
+
   /** Drop sessions idle beyond timeoutMs. Returns the count removed. */
   expireIdle(now = Date.now()) {
     let removed = 0;
@@ -139,7 +201,7 @@ class SessionManager {
 
   attachStream(id, stream) {
     const s = this.sessions.get(id);
-    if (!s) return false;
+    if (!s || s.sseStreams.size >= MAX_STREAMS_PER_SESSION) return false;
     s.sseStreams.add(stream);
     return true;
   }
@@ -174,6 +236,19 @@ class SessionManager {
 // Authentication
 // =====================================================================
 
+/** Compare without stopping at the first differing character. */
+function sameToken(a, b) {
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < b.length; i++) diff |= (a.charCodeAt(i) | 0) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function tokenAccepted(tokens, presented) {
+  let ok = false;
+  for (const t of tokens) ok = sameToken(presented, t) || ok;
+  return ok;
+}
+
 function checkAuth({ authMode, tokens, headerValue }) {
   if (authMode === "none") return { ok: true };
   if (authMode === "bearer") {
@@ -182,7 +257,7 @@ function checkAuth({ authMode, tokens, headerValue }) {
     }
     const m = headerValue.match(/^Bearer\s+(.+)$/i);
     if (!m) return { ok: false, code: 401, body: { error: "expected 'Bearer <token>' Authorization header" } };
-    if (!tokens.has(m[1].trim())) return { ok: false, code: 401, body: { error: "invalid bearer token" } };
+    if (!tokenAccepted(tokens, m[1].trim())) return { ok: false, code: 401, body: { error: "invalid bearer token" } };
     return { ok: true };
   }
   return { ok: false, code: 500, body: { error: `unsupported auth mode ${authMode}` } };
@@ -191,6 +266,13 @@ function checkAuth({ authMode, tokens, headerValue }) {
 // =====================================================================
 // Request handler (runtime-neutral)
 // =====================================================================
+
+/** Source check, then authentication. Every /mcp method goes through this. */
+function admit({ headers, auth }) {
+  const source = checkRequestSource({ authMode: auth.authMode, allowedOrigins: auth.allowedOrigins, headers });
+  if (!source.ok) return source;
+  return checkAuth({ authMode: auth.authMode, tokens: auth.tokens, headerValue: headers["authorization"] });
+}
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
 
@@ -230,10 +312,25 @@ async function handleMcpPost({ rawBody, headers, sessions, auth }) {
     };
   }
 
+  if (msg === null || typeof msg !== "object" || Array.isArray(msg)) {
+    return {
+      status: 400,
+      headers: JSON_HEADERS,
+      body: { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
+    };
+  }
+
   let sessionId = sessionHeader;
   if (msg.method === "initialize") {
     // initialize mints a new session — ignore any client-supplied id
     sessionId = sessions.create();
+    if (sessionId === null) {
+      return {
+        status: 503,
+        headers: JSON_HEADERS,
+        body: { jsonrpc: "2.0", id: msg.id ?? null, error: { code: -32000, message: "Too many open sessions" } },
+      };
+    }
   } else if (sessionId) {
     if (!sessions.touch(sessionId)) {
       return {
@@ -296,7 +393,43 @@ function makeSseNodeStream(res) {
 // Server lifecycle — Deno path
 // =====================================================================
 
-async function startDeno({ port, bind, sessions, auth }) {
+/**
+ * Read a request body as text within a size cap and a deadline. Returns
+ * `{ text }`, or `{ status, message }` when a limit is passed.
+ */
+async function readBodyCapped(req, timeoutMs) {
+  const tooLarge = { status: 413, message: "Message too large" };
+  if (Number(req.headers.get("content-length")) > MAX_BODY_BYTES) return tooLarge;
+  if (!req.body) return { text: "" };
+  const reader = req.body.getReader();
+  const decoder = new TextDecoder();
+  let timer;
+  const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); });
+  let total = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const step = await Promise.race([reader.read(), deadline]);
+      if (step === null) {
+        reader.cancel().catch(() => { /* the client has gone */ });
+        return { status: 408, message: "Request timed out" };
+      }
+      if (step.done) return { text: text + decoder.decode() };
+      total += step.value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        reader.cancel().catch(() => { /* the client has gone */ });
+        return tooLarge;
+      }
+      text += decoder.decode(step.value, { stream: true });
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Deno.serve has no setting for the number of connections or for the time a
+// client takes over its headers, so those two limits hold on Node and Bun only.
+async function startDeno({ port, bind, sessions, auth, requestTimeoutMs }) {
   const handler = async (req) => {
     const url = new URL(req.url);
     const headers = {};
@@ -310,9 +443,20 @@ async function startDeno({ port, bind, sessions, auth }) {
       return new Response(JSON.stringify({ error: "not found" }), { status: 404, headers: JSON_HEADERS });
     }
 
+    const admitted = admit({ headers, auth });
+    if (!admitted.ok) {
+      return new Response(JSON.stringify(admitted.body), { status: admitted.code, headers: JSON_HEADERS });
+    }
+
     if (req.method === "POST") {
-      const rawBody = await req.text();
-      const out = await handleMcpPost({ rawBody, headers, sessions, auth });
+      const read = await readBodyCapped(req, requestTimeoutMs);
+      if (read.status) {
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", error: { code: -32600, message: read.message } }),
+          { status: read.status, headers: JSON_HEADERS },
+        );
+      }
+      const out = await handleMcpPost({ rawBody: read.text, headers, sessions, auth });
       return new Response(
         typeof out.body === "string" ? out.body : JSON.stringify(out.body),
         { status: out.status, headers: out.headers },
@@ -320,17 +464,12 @@ async function startDeno({ port, bind, sessions, auth }) {
     }
 
     if (req.method === "GET") {
-      const authResult = checkAuth({
-        authMode: auth.authMode,
-        tokens: auth.tokens,
-        headerValue: headers["authorization"],
-      });
-      if (!authResult.ok) {
-        return new Response(JSON.stringify(authResult.body), { status: authResult.code, headers: JSON_HEADERS });
-      }
       const sessionId = headers["mcp-session-id"];
       if (!sessionId || !sessions.touch(sessionId)) {
         return new Response(JSON.stringify({ error: "missing or invalid Mcp-Session-Id" }), { status: 400, headers: JSON_HEADERS });
+      }
+      if (sessions.get(sessionId).sseStreams.size >= MAX_STREAMS_PER_SESSION) {
+        return new Response(JSON.stringify({ error: "too many streams for this session" }), { status: 429, headers: JSON_HEADERS });
       }
       let stream;
       const body = new ReadableStream({
@@ -384,11 +523,13 @@ async function startDeno({ port, bind, sessions, auth }) {
 // Server lifecycle — Node path
 // =====================================================================
 
-async function startNode({ port, bind, sessions, auth }) {
+async function startNode({ port, bind, sessions, auth, requestTimeoutMs }) {
   const { createServer } = await import("node:http");
 
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url, `http://${bind}`);
+  const handle = async (req, res) => {
+    // req.url is client-controlled ("//" and absolute forms do not parse as
+    // a path), so take the path textually instead of through new URL().
+    const url = { pathname: String(req.url ?? "").split("?", 1)[0] };
     const headers = {};
     for (const [k, v] of Object.entries(req.headers)) {
       headers[k.toLowerCase()] = Array.isArray(v) ? v.join(",") : v;
@@ -403,6 +544,13 @@ async function startNode({ port, bind, sessions, auth }) {
     if (url.pathname !== "/mcp") {
       res.writeHead(404, JSON_HEADERS);
       res.end(JSON.stringify({ error: "not found" }));
+      return;
+    }
+
+    const admitted = admit({ headers, auth });
+    if (!admitted.ok) {
+      res.writeHead(admitted.code, { ...JSON_HEADERS, "Connection": "close" });
+      res.end(JSON.stringify(admitted.body));
       return;
     }
 
@@ -428,20 +576,15 @@ async function startNode({ port, bind, sessions, auth }) {
     }
 
     if (req.method === "GET") {
-      const authResult = checkAuth({
-        authMode: auth.authMode,
-        tokens: auth.tokens,
-        headerValue: headers["authorization"],
-      });
-      if (!authResult.ok) {
-        res.writeHead(authResult.code, JSON_HEADERS);
-        res.end(JSON.stringify(authResult.body));
-        return;
-      }
       const sessionId = headers["mcp-session-id"];
       if (!sessionId || !sessions.touch(sessionId)) {
         res.writeHead(400, JSON_HEADERS);
         res.end(JSON.stringify({ error: "missing or invalid Mcp-Session-Id" }));
+        return;
+      }
+      if (sessions.get(sessionId).sseStreams.size >= MAX_STREAMS_PER_SESSION) {
+        res.writeHead(429, JSON_HEADERS);
+        res.end(JSON.stringify({ error: "too many streams for this session" }));
         return;
       }
       res.writeHead(200, {
@@ -473,7 +616,21 @@ async function startNode({ port, bind, sessions, auth }) {
 
     res.writeHead(405, JSON_HEADERS);
     res.end(JSON.stringify({ error: "method not allowed" }));
+  };
+
+  // A failure in one request must end that request, never the process.
+  const server = createServer({ connectionsCheckingInterval: Math.min(TIMEOUT_CHECK_MS, requestTimeoutMs) }, (req, res) => {
+    handle(req, res).catch((e) => {
+      warn("HTTP request failed", { error: sanitizeErrorMessage(e?.message ?? String(e)) });
+      try {
+        if (!res.headersSent) res.writeHead(500, JSON_HEADERS);
+        res.end(JSON.stringify({ error: "internal error" }));
+      } catch { /* the client has gone */ }
+    });
   });
+  server.requestTimeout = requestTimeoutMs;
+  server.headersTimeout = requestTimeoutMs;
+  server.maxConnections = MAX_CONNECTIONS;
 
   await new Promise((resolve, reject) => {
     const onError = (e) => { server.off("listening", onListen); reject(e); };
@@ -507,6 +664,8 @@ async function startNode({ port, bind, sessions, auth }) {
  * @param {"none"|"bearer"} [opts.authMode]
  * @param {Iterable<string>} [opts.tokens]
  * @param {number} [opts.sessionTimeoutMs]
+ * @param {Iterable<string>} [opts.allowedOrigins]
+ * @param {number} [opts.requestTimeoutMs]
  * @returns {Promise<{ address: object, stop: () => Promise<void>, sessions: SessionManager }>}
  */
 export async function startHttpTransport(opts = {}) {
@@ -540,13 +699,17 @@ export async function startHttpTransport(opts = {}) {
   }, 60 * 1000);
   if (typeof reaper.unref === "function") reaper.unref();
 
-  const auth = { authMode, tokens };
+  const allowedOrigins = opts.allowedOrigins
+    ? new Set(opts.allowedOrigins)
+    : (envConfig?.allowedOrigins ?? new Set());
+  const auth = { authMode, tokens, allowedOrigins };
+  const requestTimeoutMs = opts.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
 
   let handle;
   if (isDeno) {
-    handle = await startDeno({ port, bind, sessions, auth });
+    handle = await startDeno({ port, bind, sessions, auth, requestTimeoutMs });
   } else {
-    handle = await startNode({ port, bind, sessions, auth });
+    handle = await startNode({ port, bind, sessions, auth, requestTimeoutMs });
   }
 
   return {
@@ -554,6 +717,7 @@ export async function startHttpTransport(opts = {}) {
     sessions,
     async stop() {
       clearInterval(reaper);
+      sessions.closeAll();
       await handle.stop();
     },
   };
@@ -563,6 +727,7 @@ export async function startHttpTransport(opts = {}) {
 export const _internals = {
   SessionManager,
   checkAuth,
+  checkRequestSource,
   parseTokens,
   isLoopback,
   handleMcpPost,
