@@ -36,7 +36,7 @@ async function withServer(opts, fn) {
 }
 
 /** Send exact bytes and return the status code, or null if the peer just closed. */
-function raw(port, text, { abortAfterWrite = false } = {}) {
+function raw(port, text, { abortAfterWrite = false, timeoutMs = 2000 } = {}) {
   return new Promise((resolve) => {
     const sock = connect(port, "127.0.0.1", () => {
       sock.write(text);
@@ -49,7 +49,7 @@ function raw(port, text, { abortAfterWrite = false } = {}) {
       const m = got.match(/^HTTP\/1\.1 (\d{3})/);
       resolve(m ? Number(m[1]) : null);
     };
-    const timer = setTimeout(finish, 2000);
+    const timer = setTimeout(finish, timeoutMs);
     sock.on("data", (d) => { got += d; if (got.includes("\r\n\r\n")) finish(); });
     sock.on("error", finish);
     sock.on("close", finish);
@@ -128,4 +128,29 @@ test("streams per session are bounded", () => {
   let attached = 0;
   for (let i = 0; i < 50; i++) if (sm.attachStream(id, { close() {} })) attached += 1;
   assert.equal(attached, 8);
+});
+
+test("a client that stalls mid-body is cut off at the limit, not at twice the limit", async () => {
+  await withServer({ requestTimeoutMs: 500 }, async ({ port }) => {
+    const started = Date.now();
+    const status = await raw(port, `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 1000\r\n\r\n{`, { timeoutMs: 5000 });
+    assert.equal(status, 408);
+    assert.ok(Date.now() - started < 3000);
+    assert.equal(await post(port, PING), 200);
+  });
+});
+
+test("stop() finishes while an event stream is open", async () => {
+  const port = await pickPort();
+  const handle = await startHttpTransport({ bind: "127.0.0.1", authMode: "none", port });
+  const id = handle.sessions.create();
+  const sock = connect(port, "127.0.0.1", () => sock.write(`GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nMcp-Session-Id: ${id}\r\n\r\n`));
+  sock.on("error", () => {});
+  await new Promise((resolve) => sock.once("data", resolve));
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve("late"), 4000); });
+  const outcome = await Promise.race([handle.stop().then(() => "stopped"), late]);
+  clearTimeout(timer);
+  sock.destroy();
+  assert.equal(outcome, "stopped");
 });

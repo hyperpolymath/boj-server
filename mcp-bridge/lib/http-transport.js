@@ -37,6 +37,9 @@ const MAX_STREAMS_PER_SESSION = 8;
 const MAX_CONNECTIONS = 1024;
 // Time allowed for a client to deliver a complete request.
 const REQUEST_TIMEOUT_MS = 30 * 1000;
+// Node and Bun look for late requests only this often (their default is 30 s,
+// which would let a request run to twice its limit).
+const TIMEOUT_CHECK_MS = 1000;
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1"]);
 
@@ -177,6 +180,11 @@ class SessionManager {
       try { stream.close(); } catch { /* ignore */ }
     }
     this.sessions.delete(id);
+  }
+
+  /** End every session and its streams, so that shutdown can finish. */
+  closeAll() {
+    for (const id of [...this.sessions.keys()]) this.delete(id);
   }
 
   /** Drop sessions idle beyond timeoutMs. Returns the count removed. */
@@ -385,22 +393,43 @@ function makeSseNodeStream(res) {
 // Server lifecycle — Deno path
 // =====================================================================
 
-/** Read a request body as text, or return null once it passes the size cap. */
-async function readBodyCapped(req) {
-  if (Number(req.headers.get("content-length")) > MAX_BODY_BYTES) return null;
-  if (!req.body) return "";
+/**
+ * Read a request body as text within a size cap and a deadline. Returns
+ * `{ text }`, or `{ status, message }` when a limit is passed.
+ */
+async function readBodyCapped(req, timeoutMs) {
+  const tooLarge = { status: 413, message: "Message too large" };
+  if (Number(req.headers.get("content-length")) > MAX_BODY_BYTES) return tooLarge;
+  if (!req.body) return { text: "" };
+  const reader = req.body.getReader();
   const decoder = new TextDecoder();
+  let timer;
+  const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); });
   let total = 0;
   let text = "";
-  for await (const chunk of req.body) {
-    total += chunk.byteLength;
-    if (total > MAX_BODY_BYTES) return null;
-    text += decoder.decode(chunk, { stream: true });
+  try {
+    for (;;) {
+      const step = await Promise.race([reader.read(), deadline]);
+      if (step === null) {
+        reader.cancel().catch(() => { /* the client has gone */ });
+        return { status: 408, message: "Request timed out" };
+      }
+      if (step.done) return { text: text + decoder.decode() };
+      total += step.value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        reader.cancel().catch(() => { /* the client has gone */ });
+        return tooLarge;
+      }
+      text += decoder.decode(step.value, { stream: true });
+    }
+  } finally {
+    clearTimeout(timer);
   }
-  return text + decoder.decode();
 }
 
-async function startDeno({ port, bind, sessions, auth }) {
+// Deno.serve has no setting for the number of connections or for the time a
+// client takes over its headers, so those two limits hold on Node and Bun only.
+async function startDeno({ port, bind, sessions, auth, requestTimeoutMs }) {
   const handler = async (req) => {
     const url = new URL(req.url);
     const headers = {};
@@ -420,14 +449,14 @@ async function startDeno({ port, bind, sessions, auth }) {
     }
 
     if (req.method === "POST") {
-      const rawBody = await readBodyCapped(req);
-      if (rawBody === null) {
+      const read = await readBodyCapped(req, requestTimeoutMs);
+      if (read.status) {
         return new Response(
-          JSON.stringify({ jsonrpc: "2.0", error: { code: -32600, message: "Message too large" } }),
-          { status: 413, headers: JSON_HEADERS },
+          JSON.stringify({ jsonrpc: "2.0", error: { code: -32600, message: read.message } }),
+          { status: read.status, headers: JSON_HEADERS },
         );
       }
-      const out = await handleMcpPost({ rawBody, headers, sessions, auth });
+      const out = await handleMcpPost({ rawBody: read.text, headers, sessions, auth });
       return new Response(
         typeof out.body === "string" ? out.body : JSON.stringify(out.body),
         { status: out.status, headers: out.headers },
@@ -494,7 +523,7 @@ async function startDeno({ port, bind, sessions, auth }) {
 // Server lifecycle — Node path
 // =====================================================================
 
-async function startNode({ port, bind, sessions, auth }) {
+async function startNode({ port, bind, sessions, auth, requestTimeoutMs }) {
   const { createServer } = await import("node:http");
 
   const handle = async (req, res) => {
@@ -590,7 +619,7 @@ async function startNode({ port, bind, sessions, auth }) {
   };
 
   // A failure in one request must end that request, never the process.
-  const server = createServer((req, res) => {
+  const server = createServer({ connectionsCheckingInterval: Math.min(TIMEOUT_CHECK_MS, requestTimeoutMs) }, (req, res) => {
     handle(req, res).catch((e) => {
       warn("HTTP request failed", { error: sanitizeErrorMessage(e?.message ?? String(e)) });
       try {
@@ -599,8 +628,8 @@ async function startNode({ port, bind, sessions, auth }) {
       } catch { /* the client has gone */ }
     });
   });
-  server.requestTimeout = REQUEST_TIMEOUT_MS;
-  server.headersTimeout = REQUEST_TIMEOUT_MS;
+  server.requestTimeout = requestTimeoutMs;
+  server.headersTimeout = requestTimeoutMs;
   server.maxConnections = MAX_CONNECTIONS;
 
   await new Promise((resolve, reject) => {
@@ -636,6 +665,7 @@ async function startNode({ port, bind, sessions, auth }) {
  * @param {Iterable<string>} [opts.tokens]
  * @param {number} [opts.sessionTimeoutMs]
  * @param {Iterable<string>} [opts.allowedOrigins]
+ * @param {number} [opts.requestTimeoutMs]
  * @returns {Promise<{ address: object, stop: () => Promise<void>, sessions: SessionManager }>}
  */
 export async function startHttpTransport(opts = {}) {
@@ -673,12 +703,13 @@ export async function startHttpTransport(opts = {}) {
     ? new Set(opts.allowedOrigins)
     : (envConfig?.allowedOrigins ?? new Set());
   const auth = { authMode, tokens, allowedOrigins };
+  const requestTimeoutMs = opts.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
 
   let handle;
   if (isDeno) {
-    handle = await startDeno({ port, bind, sessions, auth });
+    handle = await startDeno({ port, bind, sessions, auth, requestTimeoutMs });
   } else {
-    handle = await startNode({ port, bind, sessions, auth });
+    handle = await startNode({ port, bind, sessions, auth, requestTimeoutMs });
   }
 
   return {
@@ -686,6 +717,7 @@ export async function startHttpTransport(opts = {}) {
     sessions,
     async stop() {
       clearInterval(reaper);
+      sessions.closeAll();
       await handle.stop();
     },
   };
