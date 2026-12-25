@@ -1,0 +1,76 @@
+{
+  "$schema": "https://hyperpolymath.dev/standards/cartridges/cartridge-v1.json",
+  "spdx": "MPL-2.0",
+  "copyright": "Copyright (c) 2026 Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>",
+  "name": "net-probe-mcp",
+  "version": "0.1.0",
+  "description": "Read-only network checks: HTTP health and latency, TCP latency, TLS certificate, DNS service discovery and peer status. Only for endpoints the operator lists in NET_PROBE_ALLOW; with no list, every call is refused.",
+  "domain": "observability",
+  "category": "domain",
+  "tier": "Shield",
+  "protocols": ["MCP", "REST"],
+  "auth": { "method": "none", "env_var": null, "credential_source": null },
+  "api": { "base_url": "local://net-probe-mcp", "content_type": "application/json" },
+  "ports": { "allowed": [], "denied": [] },
+  "tools": [
+    {
+      "name": "net_http_health",
+      "description": "GET one allowed URL and report status and latency. Redirects are reported, not followed. The body is discarded.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string", "description": "Absolute http or https URL. Its host and port must be in NET_PROBE_ALLOW." },
+          "samples": { "type": "integer", "minimum": 1, "maximum": 10, "description": "Requests to make, one after another (default 3)" }
+        },
+        "required": ["url"]
+      }
+    },
+    {
+      "name": "net_tcp_latency",
+      "description": "Time TCP connections to one allowed host and port. No data is sent.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host": { "type": "string", "description": "One name or address" },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "One port (default 443)" },
+          "samples": { "type": "integer", "minimum": 1, "maximum": 10, "description": "Connections to make, one after another (default 3)" }
+        },
+        "required": ["host"]
+      }
+    },
+    {
+      "name": "net_tls_inspect",
+      "description": "Report the certificate, protocol and cipher of one allowed endpoint, whether this machine trusts it, and the days left before it expires.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host": { "type": "string", "description": "One name or address" },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "One port (default 443)" }
+        },
+        "required": ["host"]
+      }
+    },
+    {
+      "name": "net_service_discover",
+      "description": "Read the DNS SRV and TXT records of one service in an allowed domain. The instances found are listed, not contacted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service": { "type": "string", "description": "Service name, for example _https._tcp.example.com" }
+        },
+        "required": ["service"]
+      }
+    },
+    {
+      "name": "net_mesh_status",
+      "description": "GET the health URL of up to 16 allowed peers and report healthy, degraded or down. If any peer is not allowed, none is contacted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "peers": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "type": "string" }, "description": "Health URLs of the peers" }
+        },
+        "required": ["peers"]
+      }
+    }
+  ]
+}
