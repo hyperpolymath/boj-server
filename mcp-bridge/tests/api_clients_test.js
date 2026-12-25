@@ -6,25 +6,33 @@
 //
 // Run: bun test mcp-bridge/tests/api_clients_test.js
 
-import { test, beforeEach, after } from "node:test";
+import { test as nodeTest } from "node:test";
 import assert from "node:assert/strict";
 
 process.env.GITHUB_TOKEN = "test-not-a-token";
 process.env.GITLAB_TOKEN = "test-not-a-token";
 const { handleGitHubTool, handleGitLabTool, invokeCartridge } = await import("../lib/api-clients.js?api_clients_test");
 
-const realFetch = globalThis.fetch;
 let calls = [];
-let reply = () => new Response("{}", { status: 200 });
-beforeEach(() => {
-  calls = [];
-  reply = () => new Response("{}", { status: 200 });
-  globalThis.fetch = async (url, opts = {}) => {
-    calls.push({ url: new URL(url), opts });
-    return reply();
-  };
-});
-after(() => { globalThis.fetch = realFetch; });
+let reply;
+
+// Deno's node:test has no beforeEach, so each test installs the stub itself.
+function test(name, fn) {
+  nodeTest(name, async () => {
+    const realFetch = globalThis.fetch;
+    calls = [];
+    reply = () => new Response("{}", { status: 200 });
+    globalThis.fetch = async (url, opts = {}) => {
+      calls.push({ url: new URL(url), opts });
+      return reply();
+    };
+    try {
+      await fn();
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+}
 
 test("GitHub: arguments cannot leave their path segment", async () => {
   const bad = [
