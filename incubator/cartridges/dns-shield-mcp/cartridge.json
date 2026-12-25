@@ -1,0 +1,46 @@
+{
+  "$schema": "https://hyperpolymath.dev/standards/cartridges/cartridge-v1.json",
+  "spdx": "MPL-2.0",
+  "copyright": "Copyright (c) 2026 Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>",
+  "name": "dns-shield-mcp",
+  "version": "0.2.0",
+  "description": "Encrypted DNS lookups over HTTPS, CAA policy and DNSSEC status as judged by the resolver. Only for domains the operator lists in DNS_SHIELD_ALLOW; with no list, every call is refused.",
+  "domain": "security",
+  "category": "domain",
+  "tier": "Shield",
+  "protocols": ["MCP", "REST"],
+  "auth": { "method": "none", "env_var": null, "credential_source": null },
+  "api": { "base_url": "local://dns-shield-mcp", "content_type": "application/json" },
+  "tools": [
+    {
+      "name": "dns_resolve_doh",
+      "description": "Look up one record type of an allowed domain with DNS over HTTPS.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": { "type": "string", "description": "Fully qualified domain name" },
+          "record_type": { "type": "string", "enum": ["A", "AAAA", "CAA", "CNAME", "DNSKEY", "DS", "HTTPS", "MX", "NS", "SOA", "SRV", "TXT"], "description": "Record type (default A)" }
+        },
+        "required": ["domain"]
+      }
+    },
+    {
+      "name": "dns_check_caa",
+      "description": "Find the CAA policy that applies to an allowed domain, climbing to its parents as RFC 8659 says, and list the CAs that may issue.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "domain": { "type": "string", "description": "Fully qualified domain name" } },
+        "required": ["domain"]
+      }
+    },
+    {
+      "name": "dns_validate_dnssec",
+      "description": "Report DNSSEC status as the resolver judged it: resolver-validated, insecure, bogus or indeterminate. The cartridge does not check signatures itself.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "domain": { "type": "string", "description": "Fully qualified domain name" } },
+        "required": ["domain"]
+      }
+    }
+  ]
+}
