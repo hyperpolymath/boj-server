@@ -38,7 +38,7 @@ export function invokeBody(source) {
 
 /** What the library's invoke does with the caller's arguments. */
 export function classifyLibrary(dir) {
-  const sources = files(join(dir, "ffi"), ".zig").filter((f) => !/build|shim/.test(basename(f)));
+  const sources = files(join(dir, "ffi"), ".zig").filter((f) => !["build.zig", "cartridge_shim.zig"].includes(basename(f)));
   for (const f of sources) {
     const body = invokeBody(read(join(dir, "ffi", f)));
     if (body === null) continue;

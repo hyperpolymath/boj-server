@@ -19,6 +19,10 @@ has it.
 | `dns-shield-mcp` 0.2.0
 | DNS over HTTPS, CAA policy, DNSSEC status. Replaces 0.1.0, whose library answered every call with a canned success. Remove `ffi/`, `adapter/` and `abi/` there: this version runs `mod.js`.
 | `cartridges/domains/security/`
+
+| `estate-tools-mcp`
+| `plasma check` and the dry-run and listing modes of `har`. Zig library with an Idris2 permission table.
+| `cartridges/cross-cutting/orchestration/`
 |===
 
 == Permission: deny by default
@@ -34,11 +38,17 @@ has it.
 | `dns-shield-mcp`
 | `DNS_SHIELD_ALLOW`
 | Domains, separated by commas. Each covers its subdomains.
+
+| `estate-tools-mcp`
+| `ESTATE_TOOLS_ALLOW`
+| `plasma`, `har` or both. `ESTATE_TOOLS_ROOT` must also name a folder, and every path has to be inside it. `PLASMA_BIN` and `HAR_BIN` give a program's place when it is not on `PATH`.
 |===
 
-With the variable unset, every call is refused with status 403 and nothing is
-sent. The host treats `auth.method: none` as open to any caller, so these lists
-are the only control on who gets probed. List only systems you run or have
+With the variable unset, nothing is sent and nothing is run. The two `mod.js`
+cartridges answer with status 403; `estate-tools-mcp` answers with
+`"ok":false` and a reason. `estate_tools_status` always answers, and says only
+what is allowed and installed. The host treats `auth.method: none` as open to any caller, so these lists
+are the only control on who gets probed and what gets run. List only systems you run or have
 permission to check.
 
 == Tests
@@ -46,6 +56,10 @@ permission to check.
 [source,bash]
 ----
 bun test ./incubator/cartridges
+cd incubator/cartridges/estate-tools-mcp
+(cd ffi && zig build && zig build test)
+idris2 --typecheck abi/estate_tools_mcp.ipkg
+BOJ_INVOKE_CLI=/path/to/boj-invoke REAL_PLASMA_BIN=/path/to/plasma tests/integration_test.sh
 ----
 
 The tests start their own servers on loopback and contact nothing else.

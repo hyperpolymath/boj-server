@@ -1,0 +1,61 @@
+{
+  "$schema": "https://hyperpolymath.dev/standards/cartridges/cartridge-v1.json",
+  "spdx": "MPL-2.0",
+  "copyright": "Copyright (c) 2026 Jonathan D.A. Jewell (hyperpolymath) <j.d.a.jewell@open.ac.uk>",
+  "name": "estate-tools-mcp",
+  "version": "0.1.0",
+  "description": "Run two local command-line tools in read-only modes: plasma check (repository policy) and har route (dry-run routing). A tool runs only if the operator lists it in ESTATE_TOOLS_ALLOW and its paths are under ESTATE_TOOLS_ROOT. If the program is not installed, the call says so.",
+  "domain": "orchestration",
+  "category": "cross-cutting",
+  "tier": "Shield",
+  "protocols": ["MCP", "REST"],
+  "auth": { "method": "none", "env_var": null, "credential_source": null },
+  "api": { "base_url": "local://estate-tools-mcp", "content_type": "application/json" },
+  "ffi": {
+    "so_path": "ffi/zig-out/lib/libestate_tools_mcp.so",
+    "abi_version": "ADR-0006",
+    "symbols": ["boj_cartridge_init", "boj_cartridge_deinit", "boj_cartridge_name", "boj_cartridge_version", "boj_cartridge_invoke"]
+  },
+  "tools": [
+    {
+      "name": "estate_tools_status",
+      "description": "Say which tools are allowed and which are installed. Runs nothing.",
+      "inputSchema": { "type": "object", "properties": {}, "required": [] }
+    },
+    {
+      "name": "plasma_check",
+      "description": "Check a repository against a policy with plasma. Returns whether it passed and the full report. Changes nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string", "description": "Absolute path of the repository, under ESTATE_TOOLS_ROOT" },
+          "policy": { "type": "string", "description": "Absolute path of a policy file, under ESTATE_TOOLS_ROOT (default: plasma's own repo-hygiene policy)" }
+        },
+        "required": ["path"]
+      }
+    },
+    {
+      "name": "har_route",
+      "description": "Ask the hybrid automation router where a test event would go. A dry run: nothing is dispatched.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config": { "type": "string", "description": "Absolute path of the router configuration, under ESTATE_TOOLS_ROOT" },
+          "category": { "type": "string", "description": "Event category, for example filesystem, web, api or document" },
+          "target": { "type": "string", "description": "Target hint" },
+          "tags": { "type": "array", "maxItems": 16, "items": { "type": "string" }, "description": "Tags on the test event" }
+        },
+        "required": ["config", "category"]
+      }
+    },
+    {
+      "name": "har_targets",
+      "description": "List the automation targets in a router configuration.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "config": { "type": "string", "description": "Absolute path of the router configuration, under ESTATE_TOOLS_ROOT" } },
+        "required": ["config"]
+      }
+    }
+  ]
+}
