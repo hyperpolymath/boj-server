@@ -16,6 +16,65 @@ const GITHUB_TOKEN = env.get("GITHUB_TOKEN") ?? "";
 const GITLAB_TOKEN = env.get("GITLAB_TOKEN") ?? "";
 const GITLAB_BASE = env.get("GITLAB_URL") ?? "https://gitlab.com";
 
+// Every outbound call is bounded, so a stalled peer cannot hold a tool
+// call open for ever. Invocations run real work and get longer.
+const FETCH_TIMEOUT_MS = 30_000;
+const INVOKE_TIMEOUT_MS = 300_000;
+
+function fetchWithTimeout(url, opts = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+  return fetch(url, { ...opts, signal: AbortSignal.timeout(timeoutMs) });
+}
+
+// -------------------------------------------------------------------
+// URL building. Tool arguments are data: each fills exactly one path
+// segment or one query value and can never add another.
+// -------------------------------------------------------------------
+
+class InvalidArgument extends Error {}
+
+/** One owner or repository name. */
+function nameSegment(field, value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(value) || value === "." || value === "..") {
+    throw new InvalidArgument(`Invalid ${field}`);
+  }
+  return value;
+}
+
+/** An issue or pull request number. */
+function numberSegment(field, value) {
+  if (!/^[1-9][0-9]{0,18}$/.test(String(value))) throw new InvalidArgument(`Invalid ${field}`);
+  return String(value);
+}
+
+/** A file path inside a repository; "/" separates, everything else is encoded. */
+function filePath(value) {
+  const parts = String(value ?? "").split("/").filter((p) => p.length > 0);
+  if (parts.some((p) => p === "." || p === "..")) throw new InvalidArgument("Invalid path");
+  return parts.map(encodeURIComponent).join("/");
+}
+
+function repoPath(args) {
+  return `/repos/${nameSegment("owner", args.owner)}/${nameSegment("repo", args.repo)}`;
+}
+
+function projectPath(args) {
+  const id = String(args.project_id);
+  if (id === "." || id === ".." || id.length === 0) throw new InvalidArgument("Invalid project_id");
+  return `/projects/${encodeURIComponent(id)}`;
+}
+
+const q = encodeURIComponent;
+
+/** Turn a refused argument into a tool error; let anything else propagate. */
+async function withArgumentErrors(run) {
+  try {
+    return await run();
+  } catch (err) {
+    if (err instanceof InvalidArgument) return { error: err.message };
+    throw err;
+  }
+}
+
 // ===================================================================
 // BoJ REST API wrappers
 // ===================================================================
@@ -27,7 +86,7 @@ const GITLAB_BASE = env.get("GITLAB_URL") ?? "https://gitlab.com";
  */
 async function fetchHealth() {
   try {
-    const res = await fetch(`${BOJ_BASE}/health`);
+    const res = await fetchWithTimeout(`${BOJ_BASE}/health`);
     const health = await res.json();
     
     // Add cartridge connection status
@@ -65,7 +124,7 @@ async function fetchHealth() {
 /** @returns {Promise<object>} */
 async function fetchMenu() {
   try {
-    const res = await fetch(`${BOJ_BASE}/menu`);
+    const res = await fetchWithTimeout(`${BOJ_BASE}/menu`);
     return await res.json();
   } catch {
     warn("BoJ REST API unreachable, using offline menu");
@@ -82,7 +141,7 @@ async function offlineCartridges() {
 /** @returns {Promise<object>} */
 async function fetchCartridges() {
   try {
-    const res = await fetch(`${BOJ_BASE}/cartridges`);
+    const res = await fetchWithTimeout(`${BOJ_BASE}/cartridges`);
     return await res.json();
   } catch {
     return {
@@ -102,13 +161,16 @@ async function invokeCartridge(name, params) {
     return { error: `Invalid cartridge name: ${name}` };
   }
   try {
-    const res = await fetch(`${BOJ_BASE}/cartridge/${encodeURIComponent(name)}/invoke`, {
+    const res = await fetchWithTimeout(`${BOJ_BASE}/cartridge/${encodeURIComponent(name)}/invoke`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(params || {}),
-    });
+    }, INVOKE_TIMEOUT_MS);
     return await res.json();
-  } catch {
+  } catch (err) {
+    if (err?.name === "TimeoutError") {
+      return { error: "rest-timeout", cartridge: name, message: `No answer within ${INVOKE_TIMEOUT_MS / 1000}s. The call may still have run.` };
+    }
     return {
       error: "rest-unreachable",
       cartridge: name,
@@ -127,7 +189,7 @@ async function fetchCartridgeInfo(name) {
     return { error: `Invalid cartridge name: ${name}` };
   }
   try {
-    const res = await fetch(`${BOJ_BASE}/cartridge/${encodeURIComponent(name)}`);
+    const res = await fetchWithTimeout(`${BOJ_BASE}/cartridge/${encodeURIComponent(name)}`);
     return await res.json();
   } catch {
     const all = await offlineCartridges();
@@ -165,7 +227,7 @@ async function githubApiCall(method, path, body) {
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
     }
-    const res = await fetch(url, opts);
+    const res = await fetchWithTimeout(url, opts);
     const data = await res.json();
     const rateLimit = {
       remaining: res.headers.get("x-ratelimit-remaining"),
@@ -188,7 +250,7 @@ async function githubGraphQL(query, variables) {
     return { error: "GITHUB_TOKEN not set." };
   }
   try {
-    const res = await fetch("https://api.github.com/graphql", {
+    const res = await fetchWithTimeout("https://api.github.com/graphql", {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${GITHUB_TOKEN}`,
@@ -209,34 +271,38 @@ async function githubGraphQL(query, variables) {
  * @param {Record<string, any>} args
  * @returns {Promise<object>}
  */
-async function handleGitHubTool(toolName, args) {
+function handleGitHubTool(toolName, args) {
+  return withArgumentErrors(() => routeGitHubTool(toolName, args));
+}
+
+async function routeGitHubTool(toolName, args) {
   switch (toolName) {
     case "boj_github_list_repos":
-      return githubApiCall("GET", `/user/repos?per_page=${args.per_page || 30}&sort=${args.sort || "updated"}`);
+      return githubApiCall("GET", `/user/repos?per_page=${q(args.per_page || 30)}&sort=${q(args.sort || "updated")}`);
     case "boj_github_get_repo":
-      return githubApiCall("GET", `/repos/${args.owner}/${args.repo}`);
+      return githubApiCall("GET", repoPath(args));
     case "boj_github_create_issue":
-      return githubApiCall("POST", `/repos/${args.owner}/${args.repo}/issues`, { title: args.title, body: args.body, labels: args.labels });
+      return githubApiCall("POST", `${repoPath(args)}/issues`, { title: args.title, body: args.body, labels: args.labels });
     case "boj_github_list_issues":
-      return githubApiCall("GET", `/repos/${args.owner}/${args.repo}/issues?state=${args.state || "open"}&per_page=${args.per_page || 30}`);
+      return githubApiCall("GET", `${repoPath(args)}/issues?state=${q(args.state || "open")}&per_page=${q(args.per_page || 30)}`);
     case "boj_github_get_issue":
-      return githubApiCall("GET", `/repos/${args.owner}/${args.repo}/issues/${args.issue_number}`);
+      return githubApiCall("GET", `${repoPath(args)}/issues/${numberSegment("issue_number", args.issue_number)}`);
     case "boj_github_comment_issue":
-      return githubApiCall("POST", `/repos/${args.owner}/${args.repo}/issues/${args.issue_number}/comments`, { body: args.body });
+      return githubApiCall("POST", `${repoPath(args)}/issues/${numberSegment("issue_number", args.issue_number)}/comments`, { body: args.body });
     case "boj_github_create_pr":
-      return githubApiCall("POST", `/repos/${args.owner}/${args.repo}/pulls`, { title: args.title, body: args.body, head: args.head, base: args.base || "main" });
+      return githubApiCall("POST", `${repoPath(args)}/pulls`, { title: args.title, body: args.body, head: args.head, base: args.base || "main" });
     case "boj_github_list_prs":
-      return githubApiCall("GET", `/repos/${args.owner}/${args.repo}/pulls?state=${args.state || "open"}`);
+      return githubApiCall("GET", `${repoPath(args)}/pulls?state=${q(args.state || "open")}`);
     case "boj_github_get_pr":
-      return githubApiCall("GET", `/repos/${args.owner}/${args.repo}/pulls/${args.pull_number}`);
+      return githubApiCall("GET", `${repoPath(args)}/pulls/${numberSegment("pull_number", args.pull_number)}`);
     case "boj_github_merge_pr":
-      return githubApiCall("PUT", `/repos/${args.owner}/${args.repo}/pulls/${args.pull_number}/merge`, { merge_method: args.method || "merge" });
+      return githubApiCall("PUT", `${repoPath(args)}/pulls/${numberSegment("pull_number", args.pull_number)}/merge`, { merge_method: args.method || "merge" });
     case "boj_github_search_code":
       return githubApiCall("GET", `/search/code?q=${encodeURIComponent(args.query)}`);
     case "boj_github_search_issues":
       return githubApiCall("GET", `/search/issues?q=${encodeURIComponent(args.query)}`);
     case "boj_github_get_file":
-      return githubApiCall("GET", `/repos/${args.owner}/${args.repo}/contents/${args.path}?ref=${args.ref || "main"}`);
+      return githubApiCall("GET", `${repoPath(args)}/contents/${filePath(args.path)}?ref=${q(args.ref || "main")}`);
     case "boj_github_graphql":
       return githubGraphQL(args.query, args.variables);
     default:
@@ -272,7 +338,13 @@ async function gitlabApiCall(method, path, body) {
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
     }
-    const res = await fetch(url, opts);
+    // fetch() drops Authorization on a cross-origin redirect but keeps
+    // PRIVATE-TOKEN, so redirects are not followed with the token attached.
+    opts.redirect = "manual";
+    const res = await fetchWithTimeout(url, opts);
+    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+      return { error: "GitLab answered with a redirect, which is not followed. Check GITLAB_URL, and use the project's current path or numeric id." };
+    }
     const data = await res.json();
     return { status: res.status, data };
   } catch (err) {
@@ -286,24 +358,28 @@ async function gitlabApiCall(method, path, body) {
  * @param {Record<string, any>} args
  * @returns {Promise<object>}
  */
-async function handleGitLabTool(toolName, args) {
+function handleGitLabTool(toolName, args) {
+  return withArgumentErrors(() => routeGitLabTool(toolName, args));
+}
+
+async function routeGitLabTool(toolName, args) {
   switch (toolName) {
     case "boj_gitlab_list_projects":
-      return gitlabApiCall("GET", `/projects?owned=true&per_page=${args.per_page || 20}`);
+      return gitlabApiCall("GET", `/projects?owned=true&per_page=${q(args.per_page || 20)}`);
     case "boj_gitlab_get_project":
-      return gitlabApiCall("GET", `/projects/${encodeURIComponent(args.project_id)}`);
+      return gitlabApiCall("GET", projectPath(args));
     case "boj_gitlab_create_issue":
-      return gitlabApiCall("POST", `/projects/${encodeURIComponent(args.project_id)}/issues`, { title: args.title, description: args.description });
+      return gitlabApiCall("POST", `${projectPath(args)}/issues`, { title: args.title, description: args.description });
     case "boj_gitlab_list_issues":
-      return gitlabApiCall("GET", `/projects/${encodeURIComponent(args.project_id)}/issues?state=${args.state || "opened"}`);
+      return gitlabApiCall("GET", `${projectPath(args)}/issues?state=${q(args.state || "opened")}`);
     case "boj_gitlab_create_mr":
-      return gitlabApiCall("POST", `/projects/${encodeURIComponent(args.project_id)}/merge_requests`, { title: args.title, source_branch: args.source, target_branch: args.target || "main" });
+      return gitlabApiCall("POST", `${projectPath(args)}/merge_requests`, { title: args.title, source_branch: args.source, target_branch: args.target || "main" });
     case "boj_gitlab_list_mrs":
-      return gitlabApiCall("GET", `/projects/${encodeURIComponent(args.project_id)}/merge_requests?state=${args.state || "opened"}`);
+      return gitlabApiCall("GET", `${projectPath(args)}/merge_requests?state=${q(args.state || "opened")}`);
     case "boj_gitlab_list_pipelines":
-      return gitlabApiCall("GET", `/projects/${encodeURIComponent(args.project_id)}/pipelines`);
+      return gitlabApiCall("GET", `${projectPath(args)}/pipelines`);
     case "boj_gitlab_setup_mirror":
-      return gitlabApiCall("POST", `/projects/${encodeURIComponent(args.project_id)}/remote_mirrors`, { url: args.target_url, enabled: true });
+      return gitlabApiCall("POST", `${projectPath(args)}/remote_mirrors`, { url: args.target_url, enabled: true });
     default:
       return { error: `Unknown GitLab tool: ${toolName}` };
   }

@@ -41,6 +41,7 @@ import * as otel from "./otel.js";
 import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 
 const LOCAL_COORD_URL = env.get("COORD_BACKEND_URL") ?? "http://127.0.0.1:7745";
+const COORD_TIMEOUT_MS = 60_000;
 const ENVELOPE_CARRYING_TOOLS = new Set(["coord_send", "coord_send_gated"]);
 
 initValidator();
@@ -296,6 +297,7 @@ async function dispatchLocalCoord(toolName, args) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(forwarded),
+      signal: AbortSignal.timeout(COORD_TIMEOUT_MS),
     });
     let data;
     try {
@@ -360,6 +362,9 @@ function pathClaimsAfter(toolName, args, data, ctx) {
  * @returns {Promise<object|null>}
  */
 export async function dispatchMcpMessage(msg, ctx = {}) {
+  if (msg === null || typeof msg !== "object" || Array.isArray(msg)) {
+    return rpcError(null, -32600, "Invalid Request");
+  }
   const { id, method, params } = msg;
 
   switch (method) {
