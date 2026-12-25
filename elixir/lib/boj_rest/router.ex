@@ -113,7 +113,7 @@ defmodule BojRest.Router do
 
         with false <- is_nil(tool),
              :ok <- check_trust(cart, trust_level, is_local),
-             {:ok, creds} <- BojRest.CredentialDecryptor.extract(body, is_local) do
+             {:ok, creds} <- BojRest.CredentialDecryptor.extract_for(cart, body, is_local) do
           case dispatch(cart, tool, args, creds) do
             {:ok, data} ->
               json(conn, 200, data)
@@ -169,7 +169,7 @@ defmodule BojRest.Router do
 
           true ->
             with :ok <- check_trust(cart, trust_level, is_local),
-                 {:ok, creds} <- BojRest.CredentialDecryptor.extract(body, is_local) do
+                 {:ok, creds} <- BojRest.CredentialDecryptor.extract_for(cart, body, is_local) do
               conn =
                 conn
                 |> Plug.Conn.put_resp_content_type("text/event-stream")
