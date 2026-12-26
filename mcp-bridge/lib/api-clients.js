@@ -160,6 +160,11 @@ async function invokeCartridge(name, params) {
   if (!isValidCartridgeName(name)) {
     return { error: `Invalid cartridge name: ${name}` };
   }
+  // The host turns `credentials` into environment variables of the cartridge.
+  // Those are the operator's to set, never the MCP caller's.
+  if (params && Object.hasOwn(params, "credentials")) {
+    return { error: "credentials-not-accepted", cartridge: name, message: "Credentials are set by the operator on the host, not sent with a tool call." };
+  }
   try {
     const res = await fetchWithTimeout(`${BOJ_BASE}/cartridge/${encodeURIComponent(name)}/invoke`, {
       method: "POST",

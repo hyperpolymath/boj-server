@@ -39,6 +39,25 @@ defmodule BojRest.CredentialDecryptor do
   @type result :: {:ok, env_map()} | {:error, String.t()}
 
   @doc """
+  `extract/2`, and then only the credential that this cartridge's manifest names.
+  """
+  @spec extract_for(map(), map(), boolean()) :: {:ok, map()} | {:error, String.t()}
+  def extract_for(cart, body, is_local) do
+    with {:ok, creds} <- extract(body, is_local) do
+      # These become environment variables of the program that runs the
+      # cartridge. Only the one the manifest names may be set: any other could
+      # change what the operator allowed, or how the program itself starts.
+      named = get_in(cart, ["auth", "env_var"])
+
+      if Enum.all?(Map.keys(creds), &(is_binary(named) and &1 == named)) do
+        {:ok, creds}
+      else
+        {:error, "only the credential named in the cartridge's auth.env_var may be sent"}
+      end
+    end
+  end
+
+  @doc """
   Extract and decrypt credentials from a request body map.
 
   `is_local` should be true when `conn.remote_ip` is a loopback address.
