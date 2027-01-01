@@ -24,6 +24,8 @@ defmodule BojRest.Router do
   use Plug.Router
   require Logger
 
+  plug BojRest.Plugs.HcgGateway
+  plug BojRest.Plugs.ConsentAware
   plug :match
   plug Plug.Parsers, parsers: [:json], pass: ["application/json"], json_decoder: Jason
   plug :dispatch
@@ -37,6 +39,10 @@ defmodule BojRest.Router do
     json(conn, 200, %{pubkey: pub_b64, algorithm: "x25519", version: 1})
   end
 
+  get "/.well-known/aibdp.json" do
+    json(conn, 200, BojRest.Plugs.ConsentAware.manifest())
+  end
+
   get "/health" do
     body =
       %{
@@ -45,6 +51,35 @@ defmodule BojRest.Router do
         cartridges_loaded: length(BojRest.Catalog.list())
       }
     json(conn, 200, body)
+  end
+
+  get "/status" do
+    carts = BojRest.Catalog.list()
+    body =
+      %{
+        status: "ok",
+        version: @version,
+        cartridges_total: length(carts),
+        cartridges_ready: Enum.count(carts, fn c -> Map.get(c, "available", false) end),
+        hcg_enforced: true,
+        aibdp_version: "0.2"
+      }
+    json(conn, 200, body)
+  end
+
+  get "/matrix" do
+    carts = BojRest.Catalog.list()
+    by_domain =
+      Enum.group_by(carts, fn c -> Map.get(c, "domain", "uncategorized") end, fn c ->
+        %{
+          name: Map.get(c, "name"),
+          protocols: Map.get(c, "protocols", []),
+          available: Map.get(c, "available", false),
+          tier: Map.get(c, "tier", "Teranga")
+        }
+      end)
+
+    json(conn, 200, %{domains: by_domain, total: length(carts)})
   end
 
   get "/menu" do

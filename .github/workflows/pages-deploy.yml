@@ -21,10 +21,24 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Deploy site/ to Cloudflare Workers (static assets)
-        run: npx wrangler@latest deploy
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Build & test Cloudflare Worker edge gateway
+        run: |
+          set -euo pipefail
+          bun scripts/build-cloudflare-policy.js
+          bun test cloudflare/worker.test.js
+      - name: Deploy BoJ Worker + site/ assets to Cloudflare
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "Cloudflare Workers deployment secrets not configured; skipping deploy."
+            exit 0
+          fi
+          npx wrangler@latest deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

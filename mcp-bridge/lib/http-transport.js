@@ -20,10 +20,48 @@
 //
 // Zero deps. Uses Deno.serve / node:http via runtime detection.
 
+import { readFileSync, existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isDeno, env } from "./runtime.js";
 import { dispatchMcpMessage } from "./dispatcher.js";
 import { sanitizeErrorMessage } from "./security.js";
 import { info, warn } from "./logger.js";
+import { evaluateAibdpConsent, AIBDP_WELL_KNOWN_PATH } from "../../vendor/consent-aware-web/js/aibdp-middleware.js";
+import { SlidingWindowRateLimiter } from "../../vendor/http-capability-gateway/js/hcg-evaluator.js";
+
+function loadDefaultAibdpManifest() {
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const candidates = [
+      resolve(here, "../../site/.well-known/aibdp.json"),
+      resolve(here, "../../.well-known/aibdp.json"),
+    ];
+    for (const p of candidates) {
+      if (existsSync(p)) return JSON.parse(readFileSync(p, "utf8"));
+    }
+  } catch { /* fallback below */ }
+  return {
+    aibdp_version: "0.2",
+    canonical_uri: "https://boj-server.net/.well-known/aibdp.json",
+    contact: "mailto:j.d.a.jewell@open.ac.uk",
+    policies: {
+      training: { status: "refused", rationale: "Live MCP operational endpoints are refused for AI training." },
+      commercial_training: { status: "refused", rationale: "Commercial AI training requires prior written consent." },
+    },
+  };
+}
+
+const DEFAULT_AIBDP_MANIFEST = loadDefaultAibdpManifest();
+
+const SECURITY_HEADERS = Object.freeze({
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Cache-Control": "no-store",
+  "Link": `<${AIBDP_WELL_KNOWN_PATH}>; rel="ai-policy"`,
+  "X-AIBDP-Version": "0.2",
+});
 
 const DEFAULT_PORT = 7780;
 const DEFAULT_BIND = "127.0.0.1";
@@ -274,7 +312,7 @@ function admit({ headers, auth }) {
   return checkAuth({ authMode: auth.authMode, tokens: auth.tokens, headerValue: headers["authorization"] });
 }
 
-const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
+const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", ...SECURITY_HEADERS };
 
 /**
  * Build the JSON-RPC response object for a POST /mcp call. Returns
@@ -376,7 +414,9 @@ function makeSseDenoStream(controller) {
 }
 
 function makeSseNodeStream(res) {
+  let keepalive = null;
   return {
+    setKeepalive(timer) { keepalive = timer; },
     send(event, data) {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     },
@@ -384,9 +424,63 @@ function makeSseNodeStream(res) {
       res.write(`: keepalive\n\n`);
     },
     close() {
+      if (keepalive) { clearInterval(keepalive); keepalive = null; }
       try { res.end(); } catch { /* idempotent */ }
     },
   };
+}
+
+/**
+ * Read a Node/Bun IncomingMessage body within MAX_BODY_BYTES and requestTimeoutMs.
+ * Returns { text } or { status: 408|413, message }.
+ */
+function readNodeBodyCapped(req, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const cl = Number(req.headers["content-length"]);
+    if (Number.isFinite(cl) && cl > MAX_BODY_BYTES) {
+      resolve({ status: 413, message: "Message too large" });
+      return;
+    }
+
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+
+    const done = (result, err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("error", onError);
+      req.off("aborted", onAborted);
+      if (err) reject(err);
+      else resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      done({ status: 408, message: "Request timed out" });
+    }, timeoutMs);
+    if (typeof timer.unref === "function") timer.unref();
+
+    const onData = (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > MAX_BODY_BYTES) {
+        done({ status: 413, message: "Message too large" });
+        return;
+      }
+      chunks.push(buf);
+    };
+    const onEnd = () => done({ text: Buffer.concat(chunks).toString("utf8") });
+    const onError = (e) => done(null, e);
+    const onAborted = () => done(null, new Error("aborted"));
+
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onError);
+    req.on("aborted", onAborted);
+  });
 }
 
 // =====================================================================
@@ -429,18 +523,40 @@ async function readBodyCapped(req, timeoutMs) {
 
 // Deno.serve has no setting for the number of connections or for the time a
 // client takes over its headers, so those two limits hold on Node and Bun only.
-async function startDeno({ port, bind, sessions, auth, requestTimeoutMs }) {
+async function startDeno({ port, bind, sessions, auth, requestTimeoutMs, rateLimiter, aibdpManifest }) {
   const handler = async (req) => {
     const url = new URL(req.url);
     const headers = {};
     for (const [k, v] of req.headers) headers[k.toLowerCase()] = v;
 
-    if (url.pathname === "/healthz" && req.method === "GET") {
-      return new Response("ok\n", { status: 200, headers: { "Content-Type": "text/plain" } });
+    if ((url.pathname === "/healthz" || url.pathname === "/health") && req.method === "GET") {
+      return new Response("ok\n", { status: 200, headers: { "Content-Type": "text/plain", ...SECURITY_HEADERS } });
+    }
+
+    if (url.pathname === AIBDP_WELL_KNOWN_PATH && req.method === "GET") {
+      return new Response(JSON.stringify(aibdpManifest, null, 2), { status: 200, headers: JSON_HEADERS });
+    }
+
+    const consent = evaluateAibdpConsent(aibdpManifest, { pathname: url.pathname, headers });
+    if (!consent.allowed) {
+      return new Response(JSON.stringify(consent.body), {
+        status: 430,
+        headers: { ...SECURITY_HEADERS, ...consent.headers },
+      });
     }
 
     if (url.pathname !== "/mcp") {
       return new Response(JSON.stringify({ error: "not found" }), { status: 404, headers: JSON_HEADERS });
+    }
+
+    if (rateLimiter) {
+      const rl = rateLimiter.check(headers["cf-connecting-ip"] || headers["x-forwarded-for"] || "local");
+      if (!rl.allowed) {
+        return new Response(JSON.stringify({ error: "rate limit exceeded" }), {
+          status: 429,
+          headers: { ...JSON_HEADERS, "Retry-After": String(rl.retryAfterSec) },
+        });
+      }
     }
 
     const admitted = admit({ headers, auth });
@@ -494,6 +610,7 @@ async function startDeno({ port, bind, sessions, auth, requestTimeoutMs }) {
           "Cache-Control": "no-cache",
           "Connection": "keep-alive",
           "Mcp-Session-Id": sessionId,
+          ...SECURITY_HEADERS,
         },
       });
     }
@@ -503,7 +620,7 @@ async function startDeno({ port, bind, sessions, auth, requestTimeoutMs }) {
       if (sessionId) sessions.delete(sessionId);
       // 204 responses MUST NOT carry a body per RFC 9110; Deno's
       // Response constructor enforces null-body status codes.
-      return new Response(null, { status: 204 });
+      return new Response(null, { status: 204, headers: SECURITY_HEADERS });
     }
 
     return new Response(JSON.stringify({ error: "method not allowed" }), { status: 405, headers: JSON_HEADERS });
@@ -520,11 +637,12 @@ async function startDeno({ port, bind, sessions, auth, requestTimeoutMs }) {
 }
 
 // =====================================================================
-// Server lifecycle — Node path
+// Server lifecycle — Node / Bun path
 // =====================================================================
 
-async function startNode({ port, bind, sessions, auth, requestTimeoutMs }) {
+async function startNode({ port, bind, sessions, auth, requestTimeoutMs, rateLimiter, aibdpManifest }) {
   const { createServer } = await import("node:http");
+  const openSockets = new Set();
 
   const handle = async (req, res) => {
     // req.url is client-controlled ("//" and absolute forms do not parse as
@@ -535,9 +653,22 @@ async function startNode({ port, bind, sessions, auth, requestTimeoutMs }) {
       headers[k.toLowerCase()] = Array.isArray(v) ? v.join(",") : v;
     }
 
-    if (url.pathname === "/healthz" && req.method === "GET") {
-      res.writeHead(200, { "Content-Type": "text/plain" });
+    if ((url.pathname === "/healthz" || url.pathname === "/health") && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "text/plain", ...SECURITY_HEADERS });
       res.end("ok\n");
+      return;
+    }
+
+    if (url.pathname === AIBDP_WELL_KNOWN_PATH && req.method === "GET") {
+      res.writeHead(200, JSON_HEADERS);
+      res.end(JSON.stringify(aibdpManifest, null, 2));
+      return;
+    }
+
+    const consent = evaluateAibdpConsent(aibdpManifest, { pathname: url.pathname, headers });
+    if (!consent.allowed) {
+      res.writeHead(430, { ...SECURITY_HEADERS, ...consent.headers, Connection: "close" });
+      res.end(JSON.stringify(consent.body));
       return;
     }
 
@@ -547,29 +678,32 @@ async function startNode({ port, bind, sessions, auth, requestTimeoutMs }) {
       return;
     }
 
+    if (rateLimiter) {
+      const clientKey = headers["cf-connecting-ip"] || headers["x-forwarded-for"] || req.socket?.remoteAddress || "local";
+      const rl = rateLimiter.check(clientKey);
+      if (!rl.allowed) {
+        res.writeHead(429, { ...JSON_HEADERS, "Retry-After": String(rl.retryAfterSec), Connection: "close" });
+        res.end(JSON.stringify({ error: "rate limit exceeded" }));
+        return;
+      }
+    }
+
     const admitted = admit({ headers, auth });
     if (!admitted.ok) {
-      res.writeHead(admitted.code, { ...JSON_HEADERS, "Connection": "close" });
+      res.writeHead(admitted.code, { ...JSON_HEADERS, Connection: "close" });
       res.end(JSON.stringify(admitted.body));
       return;
     }
 
     if (req.method === "POST") {
-      const chunks = [];
-      let total = 0;
-      let oversized = false;
-      for await (const chunk of req) {
-        total += chunk.length;
-        if (total > MAX_BODY_BYTES) { oversized = true; break; }
-        chunks.push(chunk);
-      }
-      if (oversized) {
-        res.writeHead(413, JSON_HEADERS);
-        res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32600, message: "Message too large" } }));
+      const read = await readNodeBodyCapped(req, requestTimeoutMs);
+      if (read.status) {
+        res.writeHead(read.status, { ...JSON_HEADERS, Connection: "close" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32600, message: read.message } }));
+        try { req.socket?.destroy(); } catch { /* ignore */ }
         return;
       }
-      const rawBody = Buffer.concat(chunks).toString("utf8");
-      const out = await handleMcpPost({ rawBody, headers, sessions, auth });
+      const out = await handleMcpPost({ rawBody: read.text, headers, sessions, auth });
       res.writeHead(out.status, out.headers);
       res.end(typeof out.body === "string" ? out.body : JSON.stringify(out.body));
       return;
@@ -588,6 +722,7 @@ async function startNode({ port, bind, sessions, auth, requestTimeoutMs }) {
         return;
       }
       res.writeHead(200, {
+        ...SECURITY_HEADERS,
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
         "Connection": "keep-alive",
@@ -599,8 +734,10 @@ async function startNode({ port, bind, sessions, auth, requestTimeoutMs }) {
       const keepalive = setInterval(() => {
         try { stream.ping(); } catch { clearInterval(keepalive); }
       }, SSE_KEEPALIVE_MS);
+      if (typeof keepalive.unref === "function") keepalive.unref();
+      stream.setKeepalive(keepalive);
       req.on("close", () => {
-        clearInterval(keepalive);
+        stream.close();
         sessions.detachStream(sessionId, stream);
       });
       return;
@@ -609,7 +746,7 @@ async function startNode({ port, bind, sessions, auth, requestTimeoutMs }) {
     if (req.method === "DELETE") {
       const sessionId = headers["mcp-session-id"];
       if (sessionId) sessions.delete(sessionId);
-      res.writeHead(204);
+      res.writeHead(204, SECURITY_HEADERS);
       res.end();
       return;
     }
@@ -628,6 +765,10 @@ async function startNode({ port, bind, sessions, auth, requestTimeoutMs }) {
       } catch { /* the client has gone */ }
     });
   });
+  server.on("connection", (socket) => {
+    openSockets.add(socket);
+    socket.on("close", () => openSockets.delete(socket));
+  });
   server.requestTimeout = requestTimeoutMs;
   server.headersTimeout = requestTimeoutMs;
   server.maxConnections = MAX_CONNECTIONS;
@@ -645,6 +786,13 @@ async function startNode({ port, bind, sessions, auth, requestTimeoutMs }) {
   return {
     address: server.address(),
     async stop() {
+      sessions.closeAll();
+      if (typeof server.closeAllConnections === "function") {
+        server.closeAllConnections();
+      }
+      for (const sock of openSockets) {
+        try { sock.destroy(); } catch { /* ignore */ }
+      }
       await new Promise((resolve) => server.close(() => resolve()));
     },
   };
@@ -704,12 +852,17 @@ export async function startHttpTransport(opts = {}) {
     : (envConfig?.allowedOrigins ?? new Set());
   const auth = { authMode, tokens, allowedOrigins };
   const requestTimeoutMs = opts.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+  const aibdpManifest = opts.aibdpManifest ?? DEFAULT_AIBDP_MANIFEST;
+  const rateLimitMax = opts.rateLimitMax ?? (Number(env.get("BOJ_HTTP_RATE_LIMIT")) || 0);
+  const rateLimiter = rateLimitMax > 0
+    ? new SlidingWindowRateLimiter({ maxRequests: rateLimitMax, windowMs: opts.rateLimitWindowMs ?? 60_000 })
+    : null;
 
   let handle;
   if (isDeno) {
-    handle = await startDeno({ port, bind, sessions, auth, requestTimeoutMs });
+    handle = await startDeno({ port, bind, sessions, auth, requestTimeoutMs, rateLimiter, aibdpManifest });
   } else {
-    handle = await startNode({ port, bind, sessions, auth, requestTimeoutMs });
+    handle = await startNode({ port, bind, sessions, auth, requestTimeoutMs, rateLimiter, aibdpManifest });
   }
 
   return {

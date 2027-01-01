@@ -1,28 +1,67 @@
 # SPDX-License-Identifier: MPL-2.0
-# Cloudflare Workers static-asset configuration for boj-server.net.
-# Migrated from Pages (pages_build_output_dir) to Workers + Assets format:
-# the old key is not recognised by the Workers build system post-Pages merger.
+# Cloudflare Workers + Static Assets production configuration for boj-server.net.
 #
-# [build] command="" prevents the Git Integration from attempting to install
-# .tool-versions entries (Zig, Elixir, Idris2, Deno) before a non-existent
-# build step. The site/ directory is deployed as-is with no build phase.
-# For the GitHub Actions fallback see .github/workflows/pages-deploy.yml.
+# Runs cloudflare/worker.js at the edge for:
+#   - Vendored http-capability-gateway (DSL v1) verb governance & stealth 404 masking
+#   - Vendored consent-aware-web (AIBDP v0.2 + HTTP 430 Consent Required)
+#   - Streamable HTTP MCP transport (POST/GET/DELETE /mcp, ADR-0013)
+#   - Circuit-broken upstream proxy to BOJ_ORIGIN_URL (e.g. boj Cloudflare Tunnel)
+#   - Static site & catalog assets served via env.ASSETS
+#
+# Secrets (set via `wrangler secret put` — never commit):
+#   BOJ_API_TOKENS            CSV of bearer tokens granted `authenticated` trust
+#   BOJ_INTERNAL_TOKENS       CSV of bearer tokens granted `internal` trust
+#   BOJ_ORIGIN_URL            Optional private origin URL (e.g. https://boj.jewell.nexus)
+#   CF_ACCESS_CLIENT_ID       Optional Cloudflare Access service token ID for origin
+#   CF_ACCESS_CLIENT_SECRET   Optional Cloudflare Access service token secret for origin
 
 name = "boj-server"
-compatibility_date = "2026-06-24"
+main = "cloudflare/worker.js"
+compatibility_date = "2026-12-31"
 
 [assets]
 directory = "site"
+binding = "ASSETS"
+run_worker_first = [
+  "/mcp",
+  "/health",
+  "/healthz",
+  "/status",
+  "/menu",
+  "/matrix",
+  "/cartridges",
+  "/cartridge/*",
+  "/graphql",
+  "/grpc/*",
+  "/sse",
+  "/order",
+  "/order-ticket",
+  "/umoja/*",
+  "/coprocessor/*",
+  "/sla/*",
+  "/community/*",
+  "/sdp/*",
+  "/.well-known/aibdp.json",
+  "/.well-known/boj-node-pubkey"
+]
 
 [build]
-command = ""
+command = "bun scripts/build-cloudflare-policy.js"
 
-# Serve the site on app.boj-server.net. The apex is left for an outer site that
-# will link to this one (owner decision, 2026-10-09). A fresh hostname has no DNS
-# record, so the deploy creates one. That matters because, in a non-TTY run such
-# as CI, wrangler sets override_existing_dns_record = true without prompting
-# (deploy-helpers/src/triggers/publish-routes.ts). Pointed at the apex, it would
-# silently replace the existing apex record.
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.25
+
+[vars]
+BOJ_MCP_PUBLIC_READONLY = "1"
+CF_ACCESS_ENABLED = "1"
+
+# Serve the hardened BoJ edge gateway & app on app.boj-server.net.
+# Apex boj-server.net remains untouched per owner decision (2026-10-09).
 [[routes]]
 pattern = "app.boj-server.net"
 custom_domain = true

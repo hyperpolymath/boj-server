@@ -31,7 +31,7 @@ set -euo pipefail
 HOST_VALIDATOR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/registry-validator"
 TARGET="${1:-${BOJ_CARTRIDGES_PATH:-$HOME/.boj/cartridges}}"
 REF="${BOJ_CARTRIDGES_REF:-main}"
-REPO="${BOJ_CARTRIDGES_REPO:-https://github.com/hyperpolymath/boj-server-cartridges.git}"
+REPO="${BOJ_CARTRIDGES_REPO:-https://github.com/stuff-of-awe/boj-server-cartridges.git}"
 
 # Shallow-clone the registry into a scratch dir; remove it on any exit.
 WORK="$(mktemp -d)"

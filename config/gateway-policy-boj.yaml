@@ -76,6 +76,14 @@ governance:
         can encrypt per-invocation credentials (docs/AUTH-DESIGN.adoc Option
         A), so it is necessarily pre-auth and public."
 
+    - path: "/.well-known/aibdp.json"
+      verbs: [GET]
+      exposure: "public"
+      name: "aibdp-manifest-get"
+      narrative: "Consent-Aware Web AIBDP v0.2 policy manifest. Must be
+        publicly reachable pre-auth so AI clients can discover consent terms
+        before hitting HTTP 430 Consent Required on operational endpoints."
+
     # Deliberate public exception: external webhook ----------------------
     - path: "/cartridges/ssg-mcp/webhook"
       verbs: [POST]

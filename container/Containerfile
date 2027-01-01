@@ -20,7 +20,7 @@
 # bundled in this repo. Override the ref/repo at build time if needed:
 #   podman build --build-arg BOJ_CARTRIDGES_REF=v1.2.3 ...
 ARG BOJ_CARTRIDGES_REF=main
-ARG BOJ_CARTRIDGES_REPO=https://github.com/hyperpolymath/boj-server-cartridges.git
+ARG BOJ_CARTRIDGES_REPO=https://github.com/stuff-of-awe/boj-server-cartridges.git
 
 FROM docker.io/oven/bun:1.3.14@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4 AS bun-runtime
 FROM cgr.dev/chainguard/wolfi-base:latest AS registry-cache

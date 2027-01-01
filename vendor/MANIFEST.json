@@ -1,0 +1,50 @@
+{
+  "schema": "hyperpolymath.vendor-manifest/1",
+  "generated_at": "2027-01-01T21:55:00Z",
+  "entries": [
+    {
+      "name": "http-capability-gateway",
+      "upstream": "https://github.com/hyperpolymath/http-capability-gateway",
+      "pinned_commit": "09f54022238a2b1a75a1943fc5b9cba20f5dc594",
+      "spdx_license": "PMPL-1.0-or-later",
+      "local_path": "vendor/http-capability-gateway/",
+      "contents": [
+        "elixir/policy_loader.ex",
+        "elixir/policy_validator.ex",
+        "elixir/policy_compiler.ex",
+        "elixir/safe_trust.ex",
+        "elixir/circuit_breaker.ex",
+        "elixir/rate_limiter.ex",
+        "elixir/egress_policy.ex",
+        "abi/*.idr",
+        "js/hcg-evaluator.js"
+      ],
+      "role": "Tier-2 Verb Governance Spec (DSL v1) evaluator, untrusted-header stripping, stealth 404 masking, sliding-window rate limiter, and circuit breaker wired into Cloudflare Worker, Elixir REST, and Bun MCP HTTP transport."
+    },
+    {
+      "name": "consent-aware-web",
+      "upstream": "https://github.com/metadatastician/consent-aware-web",
+      "pinned_commit": "fa5d79f025a995410daebf9acc1b3ae344c46264",
+      "spdx_license": "PMPL-1.0-or-later",
+      "local_path": "vendor/consent-aware-web/",
+      "contents": [
+        "schemas/aibdp-schema-v0.2.json",
+        "src/Aibdp.affine",
+        "js/aibdp-middleware.js"
+      ],
+      "role": "AIBDP v0.2 manifest schema and HTTP 430 Consent Required procedural refusal enforcement wired into Cloudflare Worker, Elixir REST, and Bun MCP HTTP transport."
+    },
+    {
+      "name": "coord-contracts",
+      "upstream": "https://github.com/stuff-of-awe/boj-server-cartridges",
+      "pinned_commit": "942619486d1586d3e73fa55da7a673f0b679e82b",
+      "spdx_license": "MPL-2.0",
+      "local_path": "vendor/coord-contracts/",
+      "contents": [
+        "coord-messages.ncl",
+        "coord-messages-contracts.ncl"
+      ],
+      "role": "Pinned Nickel coordination envelope contracts so mcp-bridge/lib/nickel-validator.js resolves standalone without requiring a pre-populated cartridge cache."
+    }
+  ]
+}
