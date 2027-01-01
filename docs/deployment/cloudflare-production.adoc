@@ -14,7 +14,7 @@
    * **Vendored `http-capability-gateway` (DSL v1)**: compiled deterministically from `config/gateway-policy-boj.yaml` via `bun scripts/build-cloudflare-policy.js`. Enforces global verb allowlist (`GET`, `POST` only on REST), untrusted-header stripping (`X-Trust-Level`, `X-Node-Identity`, mTLS headers), stealth `404` masking on internal routes (`/sdp/status`, `/cartridge/*/load|unload|reload`, `POST /umoja/peers`), sliding-window rate limiting, and origin circuit breaking.
    * **Vendored `consent-aware-web` (AIBDP v0.2 + HTTP 430)**: serves `/.well-known/aibdp.json` and enforces `430 Consent Required` (`application/problem+json`) on AI crawlers/clients violating declared consent policies.
 3. **Tier 3 — Private Origin via Cloudflare Tunnel (`boj`)**:
-   * Existing healthy Cloudflare Tunnel `boj` (`63537b74-0947-421a-bf72-67e1d537df74`) connects the private Elixir REST + Zig FFI host (`127.0.0.1:7780` / `127.0.0.1:7700`) without exposing any public origin IP.
+   * Existing healthy Cloudflare Tunnel `boj` (managed in the `SHARED HOSTING` Cloudflare account) connects the private Elixir REST + Zig FFI host (`127.0.0.1:7780` / `127.0.0.1:7700`) without exposing any public origin IP.
    * The Elixir REST router (`BojRest.Router`) runs in-process `BojRest.Plugs.HcgGateway` and `BojRest.Plugs.ConsentAware` as final defence in depth.
 
 == Prerequisites & Secrets
