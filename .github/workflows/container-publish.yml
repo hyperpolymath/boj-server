@@ -89,6 +89,21 @@ jobs:
           podman push "${{ steps.meta.outputs.image }}:latest"
           echo "digest=$(cat /tmp/ghcr-digest)" >> "$GITHUB_OUTPUT"
 
+      - name: Build and push MCP bridge image (:bridge)
+        run: |
+          podman build \
+            --file container/Containerfile.mcp-bridge \
+            --tag "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}-bridge" \
+            --tag "${{ steps.meta.outputs.image }}:bridge" \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --label "org.opencontainers.image.description=Bundle of Joy MCP Bridge (Bun stdio + Streamable HTTP)" \
+            --label "org.opencontainers.image.licenses=MPL-2.0" \
+            --label "org.opencontainers.image.version=${{ steps.meta.outputs.version }}" \
+            --label "io.modelcontextprotocol.server.name=io.github.hyperpolymath/boj-server" \
+            .
+          podman push "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}-bridge"
+          podman push "${{ steps.meta.outputs.image }}:bridge"
+
       # GitHub native artifact attestation (build provenance) for the pushed
       # image — a signed, verifiable claim binding the image digest to this
       # build. Verify with:

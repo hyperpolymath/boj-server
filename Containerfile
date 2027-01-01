@@ -14,12 +14,10 @@
 #   podman build -t boj-server:latest .
 #   echo '{"jsonrpc":"2.0","id":1,"method":"initialize",...}' | podman run -i boj-server
 
-FROM cgr.dev/chainguard/node:latest
-
-COPY --from=oven/bun:1.4.2 /usr/local/bin/bun /usr/local/bin/bun
+FROM docker.io/oven/bun:1.3.14-slim@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4
 
 LABEL org.opencontainers.image.title="Bundle of Joy Server (MCP Bridge)" \
-      org.opencontainers.image.description="MCP stdio transport for BoJ cartridge toolkit" \
+      org.opencontainers.image.description="MCP stdio and Streamable HTTP transport for BoJ cartridge toolkit" \
       org.opencontainers.image.url="https://github.com/hyperpolymath/boj-server" \
       org.opencontainers.image.source="https://github.com/hyperpolymath/boj-server" \
       org.opencontainers.image.vendor="hyperpolymath" \
@@ -31,8 +29,10 @@ WORKDIR /app
 
 COPY package.json /app/
 COPY mcp-bridge/ /app/mcp-bridge/
+COPY vendor/ /app/vendor/
+COPY .well-known/ /app/.well-known/
 
-# No package install needed — zero dependencies
-USER node
+# No package install needed — zero runtime dependencies
+USER bun
 
 ENTRYPOINT ["/usr/local/bin/bun", "mcp-bridge/main.js"]

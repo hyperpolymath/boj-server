@@ -20,7 +20,7 @@ Thumbs.db
 
 # Dependencies
 /node_modules/
-/vendor/
+# /vendor/ is intentionally tracked (commit-pinned estate components; see vendor/MANIFEST.json)
 /deps/
 /.elixir_ls/
 

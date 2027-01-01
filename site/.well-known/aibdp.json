@@ -1,0 +1,91 @@
+{
+  "aibdp_version": "0.2",
+  "canonical_uri": "https://boj-server.net/.well-known/aibdp.json",
+  "contact": "mailto:j.d.a.jewell@open.ac.uk",
+  "policy_uri": "https://github.com/hyperpolymath/boj-server/blob/main/SECURITY.adoc",
+  "policies": {
+    "indexing": {
+      "status": "allowed",
+      "scope": "all",
+      "rationale": "Public catalogue, documentation, and capability discovery are meant to be indexed."
+    },
+    "summarization": {
+      "status": "allowed",
+      "scope": "all",
+      "rationale": "Describing BoJ Server architecture, cartridges, and MCP endpoints supports adoption."
+    },
+    "question_answering": {
+      "status": "allowed",
+      "scope": "all",
+      "rationale": "Answering user questions about BoJ Server from public documentation is welcomed."
+    },
+    "embedding": {
+      "status": "allowed",
+      "scope": "all",
+      "rationale": "Retrieval embeddings over public documentation and cartridge manifests aid discovery."
+    },
+    "training": {
+      "status": "conditional",
+      "scope": "all",
+      "conditions": [
+        "Preserve MPL-2.0 / PMPL-1.0-or-later licence and author attribution.",
+        "Do not scrape authenticated /mcp, /cartridge/*/invoke, or /umoja/* operational traffic."
+      ],
+      "exceptions": [
+        { "path": "/mcp", "status": "refused" },
+        { "path": "/cartridge/*", "status": "refused" },
+        { "path": "/umoja/*", "status": "refused" },
+        { "path": "/sdp/*", "status": "refused" }
+      ],
+      "rationale": "Public documentation may be used under licence terms; live MCP and operational API endpoints are refused for training.",
+      "alternatives": "Use the public repository and /.well-known/aibdp.json rather than scraping live operational endpoints."
+    },
+    "commercial_training": {
+      "status": "refused",
+      "scope": "all",
+      "rationale": "Commercial foundation-model training on live BoJ Server endpoints and operational artefacts requires explicit prior written consent.",
+      "alternatives": "Contact the maintainer for licensing or consult public open-source releases."
+    },
+    "fine_tuning": {
+      "status": "conditional",
+      "scope": "all",
+      "conditions": [
+        "Preserve attribution and licence notices.",
+        "Exclude all operational /mcp and /cartridge/* traffic."
+      ],
+      "rationale": "Same boundary as general training."
+    },
+    "generation": {
+      "status": "allowed",
+      "scope": "all",
+      "rationale": "Generating client code and cartridge configs from public BoJ specs is encouraged."
+    }
+  },
+  "scope": {
+    "applies_to": [
+      "large language models",
+      "autonomous AI agents",
+      "retrieval-augmented generation systems",
+      "search and indexing crawlers"
+    ]
+  },
+  "enforcement": {
+    "mechanism": "http_430",
+    "note": "Enforced at the Cloudflare edge worker (app.boj-server.net), the Elixir REST Plug pipeline, and the Streamable HTTP MCP transport via HTTP 430 Consent Required.",
+    "contact_before_litigation": true,
+    "preferred_resolution": "Procedural respect for /.well-known/aibdp.json and direct maintainer correspondence."
+  },
+  "metadata": {
+    "created": "2027-01-01",
+    "last_modified": "2027-01-01",
+    "author": "Jonathan D.A. Jewell",
+    "project": "Bundle of Joy (BoJ) Server",
+    "repository": "https://github.com/hyperpolymath/boj-server",
+    "related_standards": [
+      "draft-jewell-http-430-consent-required-00",
+      "draft-jewell-aibdp-00",
+      "RFC 9110",
+      "RFC 8615"
+    ]
+  }
+}

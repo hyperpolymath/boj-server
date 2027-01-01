@@ -45,6 +45,7 @@ import { env, pid } from "./runtime.js";
 // a fallback for checkouts that still carry a bundled tree.
 const CONTRACTS_SUBPATH = "local-coord-mcp/schemas/coord-messages-contracts.ncl";
 const CONTRACTS_REL = "../../cartridges/" + CONTRACTS_SUBPATH;
+const CONTRACTS_VENDOR_REL = "../../vendor/coord-contracts/coord-messages-contracts.ncl";
 
 let cachedContractsPath = null;
 let nickelAvailable = null; // null = not yet probed, true = on PATH, false = missing
@@ -62,6 +63,7 @@ export function contractsPath() {
   const candidates = [
     ...(cacheRoot ? [resolve(cacheRoot, CONTRACTS_SUBPATH)] : []),
     resolve(here, CONTRACTS_REL),
+    resolve(here, CONTRACTS_VENDOR_REL),
   ];
   cachedContractsPath = candidates.find((p) => existsSync(p)) ?? null;
   return cachedContractsPath;
