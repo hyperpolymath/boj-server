@@ -53,6 +53,7 @@ defmodule BojRest.Application do
       [
         {BojRest.NodeKey, data_dir: data_dir},
         {BojRest.Catalog, cartridges_root: cartridges_root},
+        {BojRest.NetworkState, []},
         {BojRest.JsWorkerPool, []}
       ] ++
         if start_server do

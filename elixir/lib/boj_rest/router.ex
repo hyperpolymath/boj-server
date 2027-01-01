@@ -236,6 +236,58 @@ defmodule BojRest.Router do
     end
   end
 
+  # ── Umoja Federation, Auto-SDP, Coprocessor, SLA & Community routes ────────
+
+  get "/umoja/status" do
+    json(conn, 200, BojRest.NetworkState.umoja_status())
+  end
+
+  get "/umoja/transport" do
+    json(conn, 200, BojRest.NetworkState.umoja_transport())
+  end
+
+  get "/umoja/peers" do
+    json(conn, 200, BojRest.NetworkState.umoja_peers())
+  end
+
+  post "/umoja/peers" do
+    case BojRest.NetworkState.add_umoja_peer(conn.body_params || %{}) do
+      {:ok, peer} -> json(conn, 201, peer)
+      {:error, reason} -> json(conn, 400, %{error: "invalid-peer", detail: reason})
+    end
+  end
+
+  get "/sdp/status" do
+    json(conn, 200, BojRest.NetworkState.sdp_status())
+  end
+
+  get "/coprocessor/status" do
+    json(conn, 200, BojRest.NetworkState.coprocessor_status())
+  end
+
+  post "/coprocessor/select" do
+    backend = Map.get(conn.body_params || %{}, "backend", "")
+    case BojRest.NetworkState.select_coprocessor(backend) do
+      {:ok, data} -> json(conn, 200, data)
+      {:error, reason} -> json(conn, 400, %{error: "invalid-coprocessor", detail: reason})
+    end
+  end
+
+  get "/sla/status" do
+    json(conn, 200, BojRest.NetworkState.sla_status())
+  end
+
+  get "/community/submissions" do
+    json(conn, 200, BojRest.NetworkState.community_submissions())
+  end
+
+  post "/community/submit" do
+    case BojRest.NetworkState.submit_community(conn.body_params || %{}) do
+      {:ok, submission} -> json(conn, 202, submission)
+      {:error, reason} -> json(conn, 400, %{error: "invalid-submission", detail: reason})
+    end
+  end
+
   match _ do
     json(conn, 404, %{error: "route-not-found", path: conn.request_path})
   end
