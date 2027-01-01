@@ -71,6 +71,4 @@ defmodule BojRest.TrustPolicy do
   def satisfies?(_required, _trust, true), do: true
   def satisfies?(:public, _trust, _local), do: true
   def satisfies?(_required, _trust, false), do: false
-  def satisfies?(:authenticated, trust, _local) when trust in ["authenticated", "internal"], do: true
-  def satisfies?(_required, _trust, _local), do: false
 end

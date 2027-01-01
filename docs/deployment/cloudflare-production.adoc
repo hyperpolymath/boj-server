@@ -1,0 +1,84 @@
+= BoJ Server — Production Cloudflare Deployment Runbook (`boj-server.net`)
+:toc:
+:toclevels: 3
+
+== Architecture Overview
+
+`boj-server.net` runs a three-tier defence-in-depth topology on Cloudflare (account `SHARED HOSTING`, zone `boj-server.net`):
+
+1. **Tier 1 — Cloudflare Edge & Zero Trust (`app.boj-server.net`, `cartridges.boj-server.net`)**:
+   * `boj-server` Worker (`wrangler.toml` → `cloudflare/worker.js`) bound to `app.boj-server.net` serves static UI assets (`site/`) via `env.ASSETS` while routing all API, MCP, and `.well-known` paths through the edge worker first (`run_worker_first`).
+   * `boj-server-cartridges` Worker (`cartridges.boj-server.net`) serves the canonical cartridge registry catalogue (`site/catalog.json`, `site/.well-known/aibdp.json`, strict CSP/HSTS headers).
+   * Apex `boj-server.net` stays untouched per owner decision (2026-10-09).
+2. **Tier 2 — Vendored Edge & In-Process Policy Gates**:
+   * **Vendored `http-capability-gateway` (DSL v1)**: compiled deterministically from `config/gateway-policy-boj.yaml` via `bun scripts/build-cloudflare-policy.js`. Enforces global verb allowlist (`GET`, `POST` only on REST), untrusted-header stripping (`X-Trust-Level`, `X-Node-Identity`, mTLS headers), stealth `404` masking on internal routes (`/sdp/status`, `/cartridge/*/load|unload|reload`, `POST /umoja/peers`), sliding-window rate limiting, and origin circuit breaking.
+   * **Vendored `consent-aware-web` (AIBDP v0.2 + HTTP 430)**: serves `/.well-known/aibdp.json` and enforces `430 Consent Required` (`application/problem+json`) on AI crawlers/clients violating declared consent policies.
+3. **Tier 3 — Private Origin via Cloudflare Tunnel (`boj`)**:
+   * Existing healthy Cloudflare Tunnel `boj` (managed in the `SHARED HOSTING` Cloudflare account) connects the private Elixir REST + Zig FFI host (`127.0.0.1:7780` / `127.0.0.1:7700`) without exposing any public origin IP.
+   * The Elixir REST router (`BojRest.Router`) runs in-process `BojRest.Plugs.HcgGateway` and `BojRest.Plugs.ConsentAware` as final defence in depth.
+
+== Prerequisites & Secrets
+
+Never commit secrets into `wrangler.toml` or git. Provision them via `wrangler secret put`:
+
+[source,bash]
+----
+# 1. Generate cloudflare/generated-policy.js from canonical YAML + AIBDP + catalog
+bun scripts/build-cloudflare-policy.js
+
+# 2. Verify all Worker security & HCG tests locally
+bun test cloudflare/worker.test.js
+
+# 3. Configure Cloudflare Worker secrets (one-time or rotation)
+wrangler secret put BOJ_API_TOKENS          # CSV of bearer tokens -> authenticated trust
+wrangler secret put BOJ_INTERNAL_TOKENS     # CSV of bearer tokens -> internal trust
+wrangler secret put BOJ_ORIGIN_URL          # e.g. https://boj.jewell.nexus (via boj tunnel)
+wrangler secret put CF_ACCESS_CLIENT_ID     # Optional: Cloudflare Access service token ID
+wrangler secret put CF_ACCESS_CLIENT_SECRET # Optional: Cloudflare Access service token secret
+----
+
+== Deploy `boj-server` (`app.boj-server.net`)
+
+[source,bash]
+----
+# Build policy bundle and deploy Worker + Assets
+bun scripts/build-cloudflare-policy.js
+wrangler deploy
+----
+
+== Post-Deploy Verification Checklist
+
+[source,bash]
+----
+# 1. Liveness + HCG/AIBDP metadata (must be 200)
+curl -fsS https://app.boj-server.net/health | jq .
+
+# 2. Canonical AIBDP v0.2 manifest (must be 200)
+curl -fsS https://app.boj-server.net/.well-known/aibdp.json | jq .aibdp_version
+
+# 3. Consent-Aware Web HTTP 430 procedural refusal (must be 430)
+curl -sS -o /dev/null -w "%{http_code}\n" \
+  -H "User-Agent: GPTBot/1.0" \
+  -H "X-AI-Purpose: commercial_training" \
+  https://app.boj-server.net/
+
+# 4. HCG verb governance deny check (must be 405)
+curl -sS -o /dev/null -w "%{http_code}\n" -X DELETE https://app.boj-server.net/cartridges
+
+# 5. HCG stealth 404 check on internal route (must be 404, never 403)
+curl -sS -o /dev/null -w "%{http_code}\n" \
+  -H "X-Trust-Level: internal" \
+  https://app.boj-server.net/sdp/status
+
+# 6. MCP Streamable HTTP initialize (must be 200 + Mcp-Session-Id header)
+curl -i -sS -X POST https://app.boj-server.net/mcp \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+----
+
+== GitHub Actions CI/CD Secrets
+
+Ensure both `hyperpolymath/boj-server` and `stuff-of-awe/boj-server-cartridges` have repository secrets set:
+
+* `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit, Zone DNS: Edit, Account Settings: Read)
+* `CLOUDFLARE_ACCOUNT_ID` (`b72dd54ed3ee66088950c82e0301edbb`)

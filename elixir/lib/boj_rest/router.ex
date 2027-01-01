@@ -24,6 +24,8 @@ defmodule BojRest.Router do
   use Plug.Router
   require Logger
 
+  plug BojRest.Plugs.HcgGateway
+  plug BojRest.Plugs.ConsentAware
   plug :match
   plug Plug.Parsers, parsers: [:json], pass: ["application/json"], json_decoder: Jason
   plug :dispatch
@@ -37,6 +39,10 @@ defmodule BojRest.Router do
     json(conn, 200, %{pubkey: pub_b64, algorithm: "x25519", version: 1})
   end
 
+  get "/.well-known/aibdp.json" do
+    json(conn, 200, BojRest.Plugs.ConsentAware.manifest())
+  end
+
   get "/health" do
     body =
       %{
@@ -45,6 +51,35 @@ defmodule BojRest.Router do
         cartridges_loaded: length(BojRest.Catalog.list())
       }
     json(conn, 200, body)
+  end
+
+  get "/status" do
+    carts = BojRest.Catalog.list()
+    body =
+      %{
+        status: "ok",
+        version: @version,
+        cartridges_total: length(carts),
+        cartridges_ready: Enum.count(carts, fn c -> Map.get(c, "available", false) end),
+        hcg_enforced: true,
+        aibdp_version: "0.2"
+      }
+    json(conn, 200, body)
+  end
+
+  get "/matrix" do
+    carts = BojRest.Catalog.list()
+    by_domain =
+      Enum.group_by(carts, fn c -> Map.get(c, "domain", "uncategorized") end, fn c ->
+        %{
+          name: Map.get(c, "name"),
+          protocols: Map.get(c, "protocols", []),
+          available: Map.get(c, "available", false),
+          tier: Map.get(c, "tier", "Teranga")
+        }
+      end)
+
+    json(conn, 200, %{domains: by_domain, total: length(carts)})
   end
 
   get "/menu" do
@@ -198,6 +233,58 @@ defmodule BojRest.Router do
 
       :not_found ->
         json(conn, 404, %{error: "unknown-cartridge", cartridge: name})
+    end
+  end
+
+  # ── Umoja Federation, Auto-SDP, Coprocessor, SLA & Community routes ────────
+
+  get "/umoja/status" do
+    json(conn, 200, BojRest.NetworkState.umoja_status())
+  end
+
+  get "/umoja/transport" do
+    json(conn, 200, BojRest.NetworkState.umoja_transport())
+  end
+
+  get "/umoja/peers" do
+    json(conn, 200, BojRest.NetworkState.umoja_peers())
+  end
+
+  post "/umoja/peers" do
+    case BojRest.NetworkState.add_umoja_peer(conn.body_params || %{}) do
+      {:ok, peer} -> json(conn, 201, peer)
+      {:error, reason} -> json(conn, 400, %{error: "invalid-peer", detail: reason})
+    end
+  end
+
+  get "/sdp/status" do
+    json(conn, 200, BojRest.NetworkState.sdp_status())
+  end
+
+  get "/coprocessor/status" do
+    json(conn, 200, BojRest.NetworkState.coprocessor_status())
+  end
+
+  post "/coprocessor/select" do
+    backend = Map.get(conn.body_params || %{}, "backend", "")
+    case BojRest.NetworkState.select_coprocessor(backend) do
+      {:ok, data} -> json(conn, 200, data)
+      {:error, reason} -> json(conn, 400, %{error: "invalid-coprocessor", detail: reason})
+    end
+  end
+
+  get "/sla/status" do
+    json(conn, 200, BojRest.NetworkState.sla_status())
+  end
+
+  get "/community/submissions" do
+    json(conn, 200, BojRest.NetworkState.community_submissions())
+  end
+
+  post "/community/submit" do
+    case BojRest.NetworkState.submit_community(conn.body_params || %{}) do
+      {:ok, submission} -> json(conn, 202, submission)
+      {:error, reason} -> json(conn, 400, %{error: "invalid-submission", detail: reason})
     end
   end
 
