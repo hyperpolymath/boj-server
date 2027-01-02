@@ -221,3 +221,27 @@ test("Static assets fallback serves site/ with security headers", async () => {
   assert.equal(await res.text(), "<html>BoJ</html>");
   assert.equal(res.headers.get("x-frame-options"), "DENY");
 });
+
+test("Read-only catalog endpoints fall back to edge catalog with X-BoJ-Edge-Fallback on origin 403/404/5xx", async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    for (const upstreamStatus of [403, 404, 503]) {
+      globalThis.fetch = async () => new Response("upstream error", { status: upstreamStatus });
+      const worker = makeWorker();
+      const envWithOrigin = { ...ENV, BOJ_ORIGIN_URL: "https://origin.example.test" };
+      const res = await worker.fetch(
+        new Request("https://app.boj-server.net/menu", {
+          headers: { Authorization: "Bearer api-secret-token" },
+        }),
+        envWithOrigin,
+      );
+      assert.equal(res.status, 200, `expected edge fallback on upstream ${upstreamStatus}`);
+      assert.equal(res.headers.get("x-boj-edge-fallback"), `origin-${upstreamStatus}`);
+      const menu = await res.json();
+      assert.ok(menu.summary.total > 0);
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+

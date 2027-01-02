@@ -73,4 +73,41 @@ defmodule BojRest.NetworkAndHardeningTest do
     assert c6.status == 202
     assert Jason.decode!(c6.resp_body)["quarantine_status"] == "pending_review"
   end
+
+  test "Order, order-ticket, GraphQL, SSE, and fail-closed webhook routes work" do
+    ord =
+      conn(:post, "/order", Jason.encode!(%{cartridge: "github-mcp", protocols: ["MCP"]}))
+      |> put_req_header("content-type", "application/json")
+      |> BojRest.Router.call(@opts)
+
+    assert ord.status == 202
+    assert Jason.decode!(ord.resp_body)["status"] == "accepted"
+
+    tkt =
+      conn(:post, "/order-ticket", Jason.encode!(%{items: [%{cartridge: "github-mcp"}]}))
+      |> put_req_header("content-type", "application/json")
+      |> BojRest.Router.call(@opts)
+
+    assert tkt.status == 202
+    assert Jason.decode!(tkt.resp_body)["status"] == "queued"
+
+    gql =
+      conn(:post, "/graphql", Jason.encode!(%{query: "{ health { status } }"}))
+      |> put_req_header("content-type", "application/json")
+      |> BojRest.Router.call(@opts)
+
+    assert gql.status == 200
+    assert Jason.decode!(gql.resp_body)["data"]["health"]["status"] == "ok"
+
+    sse = conn(:get, "/sse") |> BojRest.Router.call(@opts)
+    assert sse.status == 200
+    assert String.contains?(sse.resp_body, "event: open")
+
+    wh =
+      conn(:post, "/cartridges/ssg-mcp/webhook", Jason.encode!(%{ref: "refs/heads/main"}))
+      |> put_req_header("content-type", "application/json")
+      |> BojRest.Router.call(@opts)
+
+    assert wh.status in [401, 503]
+  end
 end

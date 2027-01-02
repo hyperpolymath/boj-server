@@ -640,8 +640,8 @@ export function createWorkerHandler({ rateLimiter = defaultRateLimiter, breaker 
         return jsonResponse(errBody, decision.status, decision.headers);
       }
 
-      // 9. Edge-native catalog/status endpoints (or proxy to origin when configured)
-      if (!env.BOJ_ORIGIN_URL) {
+      // 9. Edge-native catalog/status endpoints (primary when origin unconfigured, or graceful fallback if origin fails)
+      const serveEdgeReadOnly = () => {
         if (pathname === "/status" && request.method === "GET") {
           return jsonResponse(
             {
@@ -672,10 +672,24 @@ export function createWorkerHandler({ rateLimiter = defaultRateLimiter, breaker 
           if (!found) return jsonResponse({ error: "unknown-cartridge", cartridge: singleMatch[1] }, 404, decision.headers);
           return jsonResponse(found, 200, decision.headers);
         }
+        return null;
+      };
+
+      if (!env.BOJ_ORIGIN_URL) {
+        const edgeRes = serveEdgeReadOnly();
+        if (edgeRes) return edgeRes;
       }
 
-      // 10. Dynamic execution routes -> circuit-broken upstream proxy
-      return proxyToOrigin(request, env, { trustLevel, principal, breaker });
+      // 10. Dynamic execution routes -> circuit-broken upstream proxy (with edge fallback for read-only catalog views)
+      const proxied = await proxyToOrigin(request, env, { trustLevel, principal, breaker });
+      if (proxied.status >= 500 || proxied.status === 403 || proxied.status === 404) {
+        const fallback = serveEdgeReadOnly();
+        if (fallback) {
+          fallback.headers.set("X-BoJ-Edge-Fallback", `origin-${proxied.status}`);
+          return fallback;
+        }
+      }
+      return proxied;
     },
   };
 }

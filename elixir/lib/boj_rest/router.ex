@@ -149,7 +149,12 @@ defmodule BojRest.Router do
         with false <- is_nil(tool),
              :ok <- check_trust(cart, trust_level, is_local),
              {:ok, creds} <- BojRest.CredentialDecryptor.extract_for(cart, body, is_local) do
-          case dispatch(cart, tool, args, creds) do
+          t0 = System.monotonic_time(:millisecond)
+          res = dispatch(cart, tool, args, creds)
+          elapsed = max(0, System.monotonic_time(:millisecond) - t0)
+          BojRest.NetworkState.record_invocation(name, match?({:ok, _}, res), elapsed)
+
+          case res do
             {:ok, data} ->
               json(conn, 200, data)
 
@@ -288,9 +293,133 @@ defmodule BojRest.Router do
     end
   end
 
+  # ── Cartridge lifecycle (internal + stealthed by HCG) ─────────────────────
+
+  post "/cartridge/:name/load" do
+    case BojRest.Catalog.load(name) do
+      {:ok, cart} -> json(conn, 200, %{status: "loaded", cartridge: Map.get(cart, "name")})
+      {:error, reason} -> json(conn, 400, %{error: "load-failed", cartridge: name, detail: inspect(reason)})
+    end
+  end
+
+  post "/cartridge/:name/unload" do
+    case BojRest.Catalog.unload(name) do
+      :ok -> json(conn, 200, %{status: "unloaded", cartridge: name})
+      :not_found -> json(conn, 404, %{error: "unknown-cartridge", cartridge: name})
+    end
+  end
+
+  post "/cartridge/:name/reload" do
+    case BojRest.Catalog.reload(name) do
+      {:ok, cart} -> json(conn, 200, %{status: "reloaded", cartridge: Map.get(cart, "name")})
+      {:error, reason} -> json(conn, 400, %{error: "reload-failed", cartridge: name, detail: inspect(reason)})
+    end
+  end
+
+  # ── Orders, SSE, GraphQL, gRPC-compat & Verified Webhook ──────────────────
+
+  post "/order" do
+    case BojRest.NetworkState.submit_order(conn.body_params || %{}) do
+      {:ok, order} -> json(conn, 202, order)
+      {:error, reason} -> json(conn, 400, %{error: "invalid-order", detail: reason})
+    end
+  end
+
+  post "/order-ticket" do
+    case BojRest.NetworkState.submit_order_ticket(conn.body_params || %{}) do
+      {:ok, ticket} -> json(conn, 202, ticket)
+      {:error, reason} -> json(conn, 400, %{error: "invalid-order-ticket", detail: reason})
+    end
+  end
+
+  get "/sse" do
+    conn =
+      conn
+      |> Plug.Conn.put_resp_content_type("text/event-stream")
+      |> Plug.Conn.put_resp_header("cache-control", "no-cache")
+      |> Plug.Conn.send_chunked(200)
+
+    {:ok, conn} =
+      Plug.Conn.chunk(
+        conn,
+        sse_event("open", %{version: @version, cartridges_loaded: length(BojRest.Catalog.list())})
+      )
+
+    {:ok, conn} = Plug.Conn.chunk(conn, sse_event("done", %{}))
+    conn
+  end
+
+  post "/graphql" do
+    query = Map.get(conn.body_params || %{}, "query", "")
+
+    cond do
+      not is_binary(query) or String.trim(query) == "" ->
+        json(conn, 400, %{errors: [%{message: "missing GraphQL query"}]})
+
+      String.contains?(query, "cartridges") ->
+        names = BojRest.Catalog.list() |> Enum.map(&Map.get(&1, "name"))
+        json(conn, 200, %{data: %{cartridges: names}})
+
+      String.contains?(query, "health") or String.contains?(query, "status") ->
+        json(conn, 200, %{data: %{health: %{status: "ok", version: @version}}})
+
+      true ->
+        json(conn, 200, %{data: %{cartridge_count: length(BojRest.Catalog.list()), version: @version}})
+    end
+  end
+
+  post "/grpc/:service/:method" do
+    case BojRest.Catalog.get(service) do
+      {:ok, cart} ->
+        body = conn.body_params || %{}
+        is_local = loopback?(conn.remote_ip)
+        trust_level = conn |> get_req_header("x-trust-level") |> List.first()
+
+        with :ok <- check_trust(cart, trust_level, is_local),
+             {:ok, creds} <- BojRest.CredentialDecryptor.extract_for(cart, body, is_local) do
+          case dispatch(cart, method, body, creds) do
+            {:ok, data} -> json(conn, 200, %{service: service, method: method, result: data})
+            {:error, info} -> json(conn, 500, %{error: "grpc-invocation-failed", service: service, method: method, info: info})
+          end
+        else
+          {:error, :forbidden, required} ->
+            json(conn, 403, %{error: "forbidden", required: to_string(required)})
+
+          {:error, reason} ->
+            json(conn, 403, %{error: "credential-error", detail: reason})
+        end
+
+      :not_found ->
+        json(conn, 404, %{error: "unknown-service", service: service})
+    end
+  end
+
+  post "/cartridges/ssg-mcp/webhook" do
+    secret = System.get_env("SSG_WEBHOOK_SECRET")
+    sig = conn |> get_req_header("x-hub-signature-256") |> List.first() || ""
+
+    cond do
+      is_nil(secret) or secret == "" ->
+        json(conn, 503, %{error: "webhook-secret-unconfigured"})
+
+      not valid_github_sig?(secret, Jason.encode!(conn.body_params || %{}), sig) ->
+        json(conn, 401, %{error: "invalid-webhook-signature"})
+
+      true ->
+        json(conn, 202, %{status: "accepted", cartridge: "ssg-mcp"})
+    end
+  end
+
   match _ do
     json(conn, 404, %{error: "route-not-found", path: conn.request_path})
   end
+
+  defp valid_github_sig?(secret, payload, "sha256=" <> hex) when is_binary(hex) do
+    expected = :crypto.mac(:hmac, :sha256, secret, payload) |> Base.encode16(case: :lower)
+    Plug.Crypto.secure_compare(expected, String.downcase(hex))
+  end
+
+  defp valid_github_sig?(_, _, _), do: false
 
   # One SSE frame: `event: <name>\ndata: <json>\n\n` (text/event-stream).
   defp sse_event(event, data) do
