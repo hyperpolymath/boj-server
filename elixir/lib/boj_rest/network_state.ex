@@ -30,6 +30,8 @@ defmodule BojRest.NetworkState do
 
   def community_submissions, do: GenServer.call(__MODULE__, :community_submissions)
   def submit_community(entry), do: GenServer.call(__MODULE__, {:submit_community, entry})
+  def submit_order(order), do: GenServer.call(__MODULE__, {:submit_order, order})
+  def submit_order_ticket(ticket), do: GenServer.call(__MODULE__, {:submit_order_ticket, ticket})
 
   @impl true
   def init(_opts) do
@@ -46,7 +48,9 @@ defmodule BojRest.NetworkState do
       peers: %{},
       coprocessor: "cpu-zig-ffi",
       sla: %{total: 0, errors: 0, max_latency_ms: 0, by_cartridge: %{}},
-      submissions: []
+      submissions: [],
+      orders: [],
+      tickets: []
     }
 
     {:ok, state}
@@ -161,6 +165,40 @@ defmodule BojRest.NetworkState do
 
   def handle_call({:submit_community, _invalid}, _from, state) do
     {:reply, {:error, "submission requires non-empty name and repository"}, state}
+  end
+
+  def handle_call({:submit_order, %{"cartridge" => cart} = params}, _from, state)
+      when is_binary(cart) and cart != "" do
+    order = %{
+      order_id: "ord-#{length(state.orders) + 1}",
+      cartridge: cart,
+      protocols: Map.get(params, "protocols", ["MCP"]),
+      status: "accepted",
+      created_at: DateTime.utc_now() |> DateTime.to_iso8601()
+    }
+
+    {:reply, {:ok, order}, %{state | orders: [order | state.orders]}}
+  end
+
+  def handle_call({:submit_order, _invalid}, _from, state) do
+    {:reply, {:error, "order requires non-empty cartridge name"}, state}
+  end
+
+  def handle_call({:submit_order_ticket, %{"items" => items} = params}, _from, state)
+      when is_list(items) and length(items) > 0 do
+    ticket = %{
+      ticket_id: "tkt-#{length(state.tickets) + 1}",
+      items: items,
+      priority: Map.get(params, "priority", "normal"),
+      status: "queued",
+      created_at: DateTime.utc_now() |> DateTime.to_iso8601()
+    }
+
+    {:reply, {:ok, ticket}, %{state | tickets: [ticket | state.tickets]}}
+  end
+
+  def handle_call({:submit_order_ticket, _invalid}, _from, state) do
+    {:reply, {:error, "order-ticket requires non-empty items list"}, state}
   end
 
   @impl true

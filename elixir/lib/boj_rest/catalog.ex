@@ -38,6 +38,8 @@ defmodule BojRest.Catalog do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
+  @safe_name_re ~r/^[A-Za-z0-9][A-Za-z0-9_-]*$/
+
   def list, do: :ets.tab2list(@table) |> Enum.map(&elem(&1, 1))
 
   def get(name) do
@@ -46,6 +48,10 @@ defmodule BojRest.Catalog do
       [] -> :not_found
     end
   end
+
+  def load(name), do: GenServer.call(__MODULE__, {:load, name})
+  def unload(name), do: GenServer.call(__MODULE__, {:unload, name})
+  def reload(name), do: GenServer.call(__MODULE__, {:reload, name})
 
   @impl true
   def init(opts) do
@@ -60,7 +66,52 @@ defmodule BojRest.Catalog do
         " (#{rejected} rejected by schema #{Path.basename(schema_path)})"
     )
 
-    {:ok, %{root: root, schema_path: schema_path, loaded: loaded, rejected: rejected}}
+    {:ok, %{root: root, schema_path: schema_path, schema: schema, loaded: loaded, rejected: rejected}}
+  end
+
+  @impl true
+  def handle_call({:load, name}, _from, state) do
+    do_load_cartridge(name, state)
+  end
+
+  def handle_call({:unload, name}, _from, state) do
+    case :ets.lookup(@table, name) do
+      [{^name, _cart}] ->
+        :ets.delete(@table, name)
+        {:reply, :ok, state}
+
+      [] ->
+        {:reply, :not_found, state}
+    end
+  end
+
+  def handle_call({:reload, name}, _from, state) do
+    do_load_cartridge(name, state)
+  end
+
+  defp do_load_cartridge(name, state) do
+    with true <- is_binary(name) and Regex.match?(@safe_name_re, name),
+         {:ok, path} <- find_cartridge_path(state.root, name),
+         {:ok, cart} <- load_one(path, state.schema) do
+      :ets.insert(@table, {Map.get(cart, "name"), cart})
+      {:reply, {:ok, cart}, state}
+    else
+      false -> {:reply, {:error, :invalid_name}, state}
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  defp find_cartridge_path(root, name) do
+    flat = Path.join([root, name, "cartridge.json"])
+
+    if File.exists?(flat) do
+      {:ok, flat}
+    else
+      case Path.wildcard(Path.join([root, "**", name, "cartridge.json"])) do
+        [found | _] -> {:ok, found}
+        [] -> {:error, :not_found}
+      end
+    end
   end
 
   defp default_schema_path(root) do
